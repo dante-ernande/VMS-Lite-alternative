@@ -1,0 +1,274 @@
+//! Configuração persistente: dispositivos, pastas e preferências.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
+pub enum DeviceKind {
+    Rtsp,
+    Demo,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Debug)]
+pub struct ChannelRef {
+    pub device: u32,
+    pub ch: u8,
+}
+
+/// Modelos de endereço RTSP conhecidos.
+pub const RTSP_PRESETS: &[(&str, &str)] = &[
+    (
+        "iCSee / XMEye",
+        "/user={user}&password={pass}&channel={ch}&stream={stream}.sdp?real_stream",
+    ),
+    ("Hikvision", "/Streaming/Channels/{ch}0{stream1}"),
+    ("Dahua / Intelbras", "/cam/realmonitor?channel={ch}&subtype={stream}"),
+    ("Genérico ONVIF", "/onvif{ch}"),
+];
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(default)]
+pub struct Device {
+    pub id: u32,
+    pub name: String,
+    pub kind: DeviceKind,
+    pub host: String,
+    pub rtsp_port: u16,
+    pub onvif_port: u16,
+    pub user: String,
+    pub password: String,
+    pub channels: u8,
+    pub path_template: String,
+    pub group: String,
+}
+
+impl Default for Device {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            name: "Nova câmera".into(),
+            kind: DeviceKind::Rtsp,
+            host: "192.168.1.10".into(),
+            rtsp_port: 554,
+            onvif_port: 8899,
+            user: "admin".into(),
+            password: String::new(),
+            channels: 1,
+            path_template: RTSP_PRESETS[0].1.into(),
+            group: "Casa".into(),
+        }
+    }
+}
+
+fn pct(s: &str) -> String {
+    let mut o = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => o.push(b as char),
+            _ => o.push_str(&format!("%{b:02X}")),
+        }
+    }
+    o
+}
+
+impl Device {
+    /// Endereço RTSP do canal. `main` = fluxo principal (alta resolução).
+    pub fn rtsp_url(&self, ch: u8, main: bool) -> String {
+        let stream = if main { "0" } else { "1" };
+        let stream1 = if main { "1" } else { "2" };
+        let path = self
+            .path_template
+            .replace("{user}", &self.user)
+            .replace("{pass}", &self.password)
+            .replace("{ch}", &ch.to_string())
+            .replace("{ch0}", &(ch.saturating_sub(1)).to_string())
+            .replace("{stream}", stream)
+            .replace("{stream1}", stream1);
+        let path = if path.starts_with('/') { path } else { format!("/{path}") };
+        if self.path_template.contains("{user}") || self.user.is_empty() {
+            format!("rtsp://{}:{}{}", self.host, self.rtsp_port, path)
+        } else {
+            format!(
+                "rtsp://{}:{}@{}:{}{}",
+                pct(&self.user),
+                pct(&self.password),
+                self.host,
+                self.rtsp_port,
+                path
+            )
+        }
+    }
+
+    pub fn channel_name(&self, ch: u8) -> String {
+        if self.channels <= 1 {
+            self.name.clone()
+        } else {
+            format!("{} · Canal {}", self.name, ch)
+        }
+    }
+}
+
+/// Uma visualização salva (layout + câmeras em cada posição).
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(default)]
+pub struct View {
+    pub name: String,
+    pub layout: usize,
+    pub tiles: Vec<Option<ChannelRef>>,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self { name: "Visualização".into(), layout: 4, tiles: vec![None; 16] }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(default)]
+pub struct Config {
+    pub devices: Vec<Device>,
+    pub next_id: u32,
+    pub record_dir: PathBuf,
+    pub snapshot_dir: PathBuf,
+    pub ffmpeg: String,
+    pub hwaccel: bool,
+    pub auto_substream: bool,
+    pub grid_fps: u32,
+    pub single_1080: bool,
+    pub tour_seconds: u32,
+    pub motion_enabled: bool,
+    pub motion_sensitivity: f32,
+    pub motion_record: bool,
+    pub motion_record_secs: u32,
+    pub segment_minutes: u32,
+    pub dark: bool,
+    pub accent: usize,
+    pub layout: usize,
+    pub tiles: Vec<Option<ChannelRef>>,
+    pub show_ptz_panel: bool,
+    pub fill_tiles: bool,
+    pub show_tree: bool,
+    pub views: Vec<View>,
+    pub active_view: usize,
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let demo = Device {
+            id: 1,
+            name: "Demonstração".into(),
+            kind: DeviceKind::Demo,
+            host: "demo".into(),
+            channels: 4,
+            group: "Exemplo".into(),
+            ..Default::default()
+        };
+        let mut tiles = vec![None; 16];
+        for (i, t) in tiles.iter_mut().enumerate().take(4) {
+            *t = Some(ChannelRef { device: 1, ch: i as u8 + 1 });
+        }
+        Self {
+            devices: vec![demo],
+            next_id: 2,
+            record_dir: home().join("Videos").join("VMS Lite"),
+            snapshot_dir: home().join("Pictures").join("VMS Lite"),
+            ffmpeg: "ffmpeg".into(),
+            hwaccel: true,
+            auto_substream: true,
+            grid_fps: 15,
+            single_1080: false,
+            tour_seconds: 10,
+            motion_enabled: true,
+            motion_sensitivity: 0.6,
+            motion_record: false,
+            motion_record_secs: 30,
+            segment_minutes: 10,
+            dark: true,
+            accent: 0,
+            layout: 4,
+            tiles,
+            show_ptz_panel: true,
+            fill_tiles: true,
+            show_tree: true,
+            views: Vec::new(),
+            active_view: 0,
+        }
+    }
+}
+
+impl Config {
+    pub fn path() -> PathBuf {
+        let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(home);
+        base.join("VMS Lite").join("config.json")
+    }
+
+    pub fn load() -> Self {
+        let mut c: Config = std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        c.normalize();
+        if c.next_id <= c.devices.iter().map(|d| d.id).max().unwrap_or(0) {
+            c.next_id = c.devices.iter().map(|d| d.id).max().unwrap_or(0) + 1;
+        }
+        c
+    }
+
+    /// Garante tamanhos e ao menos duas visualizações.
+    pub fn normalize(&mut self) {
+        self.tiles.resize(16, None);
+        if self.views.is_empty() {
+            self.views.push(View { name: "Visualização 1".into(), layout: self.layout, tiles: self.tiles.clone() });
+            self.views.push(View { name: "Visualização 2".into(), layout: 2, tiles: vec![None; 16] });
+            self.active_view = 0;
+        }
+        for v in &mut self.views {
+            v.tiles.resize(16, None);
+        }
+        self.active_view = self.active_view.min(self.views.len() - 1);
+    }
+
+    pub fn save(&self) {
+        let p = Self::path();
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(s) = serde_json::to_string_pretty(self) {
+            let tmp = p.with_extension("tmp");
+            if std::fs::write(&tmp, s).is_ok() {
+                let _ = std::fs::rename(&tmp, &p);
+            }
+        }
+    }
+
+    pub fn device(&self, id: u32) -> Option<&Device> {
+        self.devices.iter().find(|d| d.id == id)
+    }
+
+    pub fn channel_name(&self, c: ChannelRef) -> String {
+        self.device(c.device)
+            .map(|d| d.channel_name(c.ch))
+            .unwrap_or_else(|| "Câmera removida".into())
+    }
+
+    pub fn all_channels(&self) -> Vec<ChannelRef> {
+        let mut v = Vec::new();
+        for d in &self.devices {
+            for ch in 1..=d.channels.max(1) {
+                v.push(ChannelRef { device: d.id, ch });
+            }
+        }
+        v
+    }
+
+    pub fn cam_dir(&self, c: ChannelRef) -> PathBuf {
+        self.record_dir.join(format!("cam{}_{}", c.device, c.ch))
+    }
+}

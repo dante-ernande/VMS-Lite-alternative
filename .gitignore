@@ -1,0 +1,9 @@
+/target/
+/src_backup_original/
+*.mkv
+*.mp4
+/shots/rec/
+/shots/recdir/
+/shots/test/
+*.tmp
+/shots/now.png

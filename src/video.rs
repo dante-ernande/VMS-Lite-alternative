@@ -1,0 +1,679 @@
+//! Fluxos de vídeo: decodificação via ffmpeg (RTSP e arquivos), câmeras de
+//! demonstração, detecção de movimento e gravação.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Status {
+    Connecting,
+    Live,
+    Error(String),
+    Ended,
+}
+
+pub struct Inner {
+    pub rgb: Vec<u8>,
+    pub w: usize,
+    pub h: usize,
+    pub seq: u64,
+    pub status: Status,
+    pub fps: f32,
+    pub motion_at: Option<Instant>,
+    pub motion_level: f32,
+}
+
+pub struct Shared {
+    pub inner: Mutex<Inner>,
+    pub stop: AtomicBool,
+    pub child: Mutex<Option<Child>>,
+    /// Sensibilidade de movimento (f32 em bits), 0 = desligado.
+    pub sens: AtomicU32,
+    /// Velocidade PTZ simulada (somente demonstração): pan, tilt, zoom.
+    pub ptz: Mutex<[f32; 3]>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Source {
+    Rtsp { url: String, hwaccel: bool },
+    File { path: PathBuf, offset: f64, speed: f32 },
+    Demo { ch: u8 },
+}
+
+#[derive(Clone, Debug)]
+pub struct Spec {
+    pub source: Source,
+    pub w: usize,
+    pub h: usize,
+    pub fps_limit: u32,
+    pub ffmpeg: String,
+    pub sens: f32,
+}
+
+pub struct Handle {
+    pub shared: Arc<Shared>,
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        if let Ok(mut c) = self.shared.child.lock() {
+            if let Some(ch) = c.as_mut() {
+                let _ = ch.kill();
+            }
+        }
+    }
+}
+
+pub fn hidden(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
+pub fn start(spec: Spec, ctx: egui::Context) -> Handle {
+    let shared = Arc::new(Shared {
+        inner: Mutex::new(Inner {
+            rgb: Vec::new(),
+            w: spec.w,
+            h: spec.h,
+            seq: 0,
+            status: Status::Connecting,
+            fps: 0.0,
+            motion_at: None,
+            motion_level: 0.0,
+        }),
+        stop: AtomicBool::new(false),
+        child: Mutex::new(None),
+        sens: AtomicU32::new(spec.sens.to_bits()),
+        ptz: Mutex::new([0.0; 3]),
+    });
+    let sh = shared.clone();
+    std::thread::Builder::new()
+        .name("video".into())
+        .spawn(move || match &spec.source {
+            Source::Demo { ch } => demo_loop(&sh, &spec, *ch, &ctx),
+            _ => ffmpeg_loop(&sh, &spec, &ctx),
+        })
+        .ok();
+    Handle { shared }
+}
+
+fn vf(spec: &Spec) -> String {
+    let mut f = String::new();
+    if spec.fps_limit > 0 {
+        f.push_str(&format!("fps={},", spec.fps_limit));
+    }
+    f.push_str(&format!(
+        "scale={w}:{h}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2",
+        w = spec.w,
+        h = spec.h
+    ));
+    f
+}
+
+fn sleep_unless_stopped(sh: &Shared, d: Duration) {
+    let end = Instant::now() + d;
+    while Instant::now() < end {
+        if sh.stop.load(Ordering::SeqCst) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
+    let mut backoff = 2u64;
+    loop {
+        if sh.stop.load(Ordering::SeqCst) {
+            return;
+        }
+        set_status(sh, Status::Connecting, ctx);
+        let mut cmd = Command::new(&spec.ffmpeg);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
+        let is_file = matches!(spec.source, Source::File { .. });
+        match &spec.source {
+            Source::Rtsp { url, hwaccel } => {
+                cmd.args([
+                    "-rtsp_transport", "tcp", "-timeout", "6000000", "-fflags", "nobuffer",
+                    "-flags", "low_delay", "-analyzeduration", "1500000", "-probesize", "1000000",
+                ]);
+                if *hwaccel {
+                    cmd.args(["-hwaccel", "auto"]);
+                }
+                cmd.arg("-i").arg(url);
+            }
+            Source::File { path, offset, speed } => {
+                cmd.args(["-ss", &format!("{:.2}", offset.max(0.0))]);
+                cmd.args(["-readrate", &format!("{:.2}", speed.max(0.1))]);
+                cmd.arg("-i").arg(path);
+            }
+            Source::Demo { .. } => return,
+        }
+        cmd.args(["-an", "-sn", "-vf", &vf(spec), "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        hidden(&mut cmd);
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let msg = if e.kind() == std::io::ErrorKind::NotFound {
+                    "ffmpeg não encontrado — ajuste em Configurações".to_string()
+                } else {
+                    format!("Falha ao iniciar ffmpeg: {e}")
+                };
+                set_status(sh, Status::Error(msg), ctx);
+                if is_file {
+                    return;
+                }
+                sleep_unless_stopped(sh, Duration::from_secs(10));
+                continue;
+            }
+        };
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        *sh.child.lock().unwrap() = Some(child);
+        if sh.stop.load(Ordering::SeqCst) {
+            if let Some(c) = sh.child.lock().unwrap().as_mut() {
+                let _ = c.kill();
+            }
+            return;
+        }
+        let last_err = Arc::new(Mutex::new(String::new()));
+        if let Some(se) = stderr {
+            let le = last_err.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(se).lines().map_while(Result::ok) {
+                    let l = line.trim().to_string();
+                    if !l.is_empty() {
+                        *le.lock().unwrap() = l;
+                    }
+                }
+            });
+        }
+        let mut got = 0u64;
+        if let Some(out) = stdout {
+            got = read_frames(sh, spec, out, ctx);
+        }
+        if let Some(mut c) = sh.child.lock().unwrap().take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if sh.stop.load(Ordering::SeqCst) {
+            return;
+        }
+        if is_file {
+            set_status(sh, Status::Ended, ctx);
+            return;
+        }
+        let e = last_err.lock().unwrap().clone();
+        let msg = humanize(&e);
+        set_status(sh, Status::Error(msg), ctx);
+        if got > 50 {
+            backoff = 2;
+        }
+        sleep_unless_stopped(sh, Duration::from_secs(backoff));
+        backoff = (backoff * 2).min(30);
+    }
+}
+
+fn humanize(e: &str) -> String {
+    let l = e.to_lowercase();
+    if l.contains("401") || l.contains("unauthorized") {
+        "Usuário ou senha incorretos".into()
+    } else if l.contains("timed out") || l.contains("timeout") {
+        "Sem resposta da câmera (tempo esgotado)".into()
+    } else if l.contains("refused") {
+        "Conexão recusada — verifique IP e porta".into()
+    } else if l.contains("404") || l.contains("not found") {
+        "Endereço de vídeo não encontrado".into()
+    } else if e.is_empty() {
+        "Conexão perdida".into()
+    } else {
+        e.chars().take(90).collect()
+    }
+}
+
+fn set_status(sh: &Shared, s: Status, ctx: &egui::Context) {
+    let mut i = sh.inner.lock().unwrap();
+    if i.status != s {
+        i.status = s;
+        drop(i);
+        ctx.request_repaint();
+    }
+}
+
+struct Motion {
+    prev: Vec<u8>,
+    cur: Vec<u8>,
+}
+
+const MW: usize = 32;
+const MH: usize = 18;
+
+impl Motion {
+    fn new() -> Self {
+        Self { prev: Vec::new(), cur: vec![0; MW * MH] }
+    }
+    /// Retorna a fração da imagem que mudou (0..1).
+    fn feed(&mut self, rgb: &[u8], w: usize, h: usize, sens: f32) -> f32 {
+        for my in 0..MH {
+            for mx in 0..MW {
+                let mut acc = 0u32;
+                for (oy, ox) in [(1usize, 1usize), (1, 3), (3, 1), (3, 3)] {
+                    let x = (mx * 4 + ox) * w / (MW * 4);
+                    let y = (my * 4 + oy) * h / (MH * 4);
+                    let p = (y * w + x) * 3;
+                    if p + 2 < rgb.len() {
+                        acc += (rgb[p] as u32 * 3 + rgb[p + 1] as u32 * 6 + rgb[p + 2] as u32) / 10;
+                    }
+                }
+                self.cur[my * MW + mx] = (acc / 4) as u8;
+            }
+        }
+        let mut level = 0.0;
+        if self.prev.len() == self.cur.len() {
+            let thr = (10.0 + (1.0 - sens.clamp(0.0, 1.0)) * 40.0) as i32;
+            let changed = self
+                .cur
+                .iter()
+                .zip(&self.prev)
+                .filter(|(a, b)| (**a as i32 - **b as i32).abs() > thr)
+                .count();
+            level = changed as f32 / (MW * MH) as f32;
+        }
+        std::mem::swap(&mut self.prev, &mut self.cur);
+        if self.cur.len() != MW * MH {
+            self.cur = vec![0; MW * MH];
+        }
+        level
+    }
+}
+
+fn publish(sh: &Shared, buf: &mut Vec<u8>, motion: &mut Motion, fpsc: &mut (Instant, u32), seq: u64, w: usize, h: usize) {
+    let sens = f32::from_bits(sh.sens.load(Ordering::Relaxed));
+    let level = if sens > 0.0 && seq % 2 == 0 { motion.feed(buf, w, h, sens) } else { -1.0 };
+    let mut i = sh.inner.lock().unwrap();
+    std::mem::swap(&mut i.rgb, buf);
+    i.w = w;
+    i.h = h;
+    i.seq = seq;
+    i.status = Status::Live;
+    if level >= 0.0 {
+        i.motion_level = level;
+        if level > 0.012 && seq > 6 {
+            i.motion_at = Some(Instant::now());
+        }
+    }
+    fpsc.1 += 1;
+    let el = fpsc.0.elapsed().as_secs_f32();
+    if el >= 1.0 {
+        i.fps = fpsc.1 as f32 / el;
+        *fpsc = (Instant::now(), 0);
+    }
+}
+
+fn read_frames(sh: &Shared, spec: &Spec, out: impl Read, ctx: &egui::Context) -> u64 {
+    let size = spec.w * spec.h * 3;
+    let mut r = BufReader::with_capacity(size.min(1 << 20), out);
+    let mut buf = vec![0u8; size];
+    let mut motion = Motion::new();
+    let mut fpsc = (Instant::now(), 0u32);
+    let mut seq = 0u64;
+    loop {
+        if sh.stop.load(Ordering::Relaxed) {
+            return seq;
+        }
+        if buf.len() != size {
+            buf.resize(size, 0);
+        }
+        if r.read_exact(&mut buf).is_err() {
+            return seq;
+        }
+        seq += 1;
+        publish(sh, &mut buf, &mut motion, &mut fpsc, seq, spec.w, spec.h);
+        ctx.request_repaint();
+    }
+}
+
+// ---------------------------------------------------------------- demonstração
+
+fn hash(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ (x >> 16)
+}
+
+struct Canvas<'a> {
+    b: &'a mut [u8],
+    w: i32,
+    h: i32,
+}
+
+impl Canvas<'_> {
+    fn rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: [u8; 3]) {
+        let (x0, x1) = (x0.max(0), x1.min(self.w));
+        let (y0, y1) = (y0.max(0), y1.min(self.h));
+        for y in y0..y1 {
+            let row = (y * self.w) as usize * 3;
+            for x in x0..x1 {
+                let p = row + x as usize * 3;
+                self.b[p..p + 3].copy_from_slice(&c);
+            }
+        }
+    }
+    fn circle(&mut self, cx: i32, cy: i32, r: i32, c: [u8; 3]) {
+        for y in (cy - r).max(0)..(cy + r).min(self.h) {
+            for x in (cx - r).max(0)..(cx + r).min(self.w) {
+                if (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r {
+                    let p = ((y * self.w + x) * 3) as usize;
+                    self.b[p..p + 3].copy_from_slice(&c);
+                }
+            }
+        }
+    }
+}
+
+fn lerp3(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [
+        (a[0] as f32 + (b[0] as f32 - a[0] as f32) * t) as u8,
+        (a[1] as f32 + (b[1] as f32 - a[1] as f32) * t) as u8,
+        (a[2] as f32 + (b[2] as f32 - a[2] as f32) * t) as u8,
+    ]
+}
+
+/// Desenha uma cena sintética de rua, diferente por canal.
+fn demo_frame(buf: &mut [u8], w: usize, h: usize, ch: u8, t: f32, pan: f32, tilt: f32, zoom: f32) {
+    let (wi, hi) = (w as i32, h as i32);
+    let night = ch % 4 == 0;
+    let (sky_top, sky_bot) = match ch % 4 {
+        1 => ([70, 130, 200], [175, 205, 230]),
+        2 => ([60, 70, 120], [240, 160, 110]),
+        3 => ([110, 150, 185], [210, 220, 225]),
+        _ => ([20, 22, 26], [70, 72, 76]),
+    };
+    let z = 1.0 + zoom.clamp(0.0, 2.0) * 0.5;
+    let horizon = (hi as f32 * (0.46 + tilt * 0.15)) as i32;
+    let ox = (pan * 120.0) as i32;
+    let sx = |x: f32| ((x - 0.5) * wi as f32 * z + wi as f32 * 0.5) as i32 - ox;
+    {
+        let mut cv = Canvas { b: buf, w: wi, h: hi };
+        for y in 0..hi {
+            let c = if y < horizon {
+                lerp3(sky_top, sky_bot, y as f32 / horizon.max(1) as f32)
+            } else {
+                let g = if night { [55, 57, 60] } else { [96, 110, 84] };
+                lerp3(g, lerp3(g, [30, 30, 30], 0.5), (y - horizon) as f32 / (hi - horizon).max(1) as f32)
+            };
+            cv.rect(0, y, wi, y + 1, c);
+        }
+        // prédios no horizonte
+        let mut x = -0.4f32;
+        let mut k = ch as u32 * 31;
+        while x < 1.4 {
+            k = hash(k.wrapping_add(1));
+            let bw = 0.06 + (k % 100) as f32 / 1000.0;
+            let bh = (0.12 + ((k >> 8) % 100) as f32 / 400.0) * hi as f32 * z;
+            let shade = 70 + (k >> 16) as u8 % 50;
+            let col = if night { [shade / 3, shade / 3, shade / 3 + 6] } else { [shade, shade + 6, shade + 14] };
+            let (x0, x1) = (sx(x), sx(x + bw));
+            cv.rect(x0, horizon - bh as i32, x1, horizon, col);
+            // janelas
+            let mut wy = horizon - bh as i32 + 4;
+            while wy < horizon - 6 {
+                let mut wx = x0 + 3;
+                while wx < x1 - 4 {
+                    let lit = hash(k ^ (wx as u32).wrapping_mul(7) ^ (wy as u32).wrapping_mul(13)) % 3 == 0;
+                    let wc = if night && lit { [235, 205, 120] } else if lit { [200, 220, 235] } else { lerp3(col, [0, 0, 0], 0.3) };
+                    cv.rect(wx, wy, wx + 3, wy + 4, wc);
+                    wx += 7;
+                }
+                wy += 8;
+            }
+            x += bw + 0.01;
+        }
+        // rua
+        let road_top = horizon + (hi - horizon) / 3;
+        let road_bot = horizon + (hi - horizon) * 3 / 4;
+        cv.rect(0, road_top - 3, wi, road_top, [150, 150, 145]);
+        cv.rect(0, road_top, wi, road_bot, if night { [38, 38, 40] } else { [72, 74, 78] });
+        cv.rect(0, road_bot, wi, road_bot + 3, [150, 150, 145]);
+        let mid = (road_top + road_bot) / 2;
+        let dash_off = ((t * 0.0) as i32) % 40;
+        let mut dx = -40 - ox % 40 + dash_off;
+        while dx < wi {
+            cv.rect(dx, mid - 1, dx + 20, mid + 1, [220, 210, 150]);
+            dx += 40;
+        }
+        // árvores
+        for i in 0..3 {
+            let tx = sx(0.15 + i as f32 * 0.35 + (ch as f32 * 0.07));
+            let sway = ((t * 1.3 + i as f32).sin() * 2.0) as i32;
+            cv.rect(tx - 2, road_top - 26, tx + 2, road_top - 2, [90, 60, 40]);
+            let leaf = if night { [30, 50, 35] } else { [50, 120, 60] };
+            cv.circle(tx + sway, road_top - 32, (11.0 * z) as i32, leaf);
+        }
+        // carro
+        let period = 7.0 + ch as f32;
+        let p = ((t + ch as f32 * 2.3) % period) / period;
+        let dir = ch % 2 == 0;
+        let cxp = if dir { 1.2 - p * 1.6 } else { -0.2 + p * 1.6 };
+        let cx = sx(cxp);
+        let cy = if dir { mid - 4 } else { road_bot - 6 };
+        let car_w = (46.0 * z) as i32;
+        let car_h = (14.0 * z) as i32;
+        let colors = [[200, 40, 50], [40, 90, 200], [230, 230, 235], [30, 30, 32]];
+        let cc = colors[(ch as usize) % 4];
+        cv.rect(cx - car_w / 2, cy - car_h, cx + car_w / 2, cy, cc);
+        cv.rect(cx - car_w / 4, cy - car_h - car_h * 2 / 3, cx + car_w / 4, cy - car_h, lerp3(cc, [0, 0, 0], 0.2));
+        cv.rect(cx - car_w / 4 + 3, cy - car_h - car_h / 2, cx + car_w / 4 - 3, cy - car_h - 1, [140, 180, 210]);
+        cv.circle(cx - car_w / 3, cy, (4.0 * z) as i32, [15, 15, 15]);
+        cv.circle(cx + car_w / 3, cy, (4.0 * z) as i32, [15, 15, 15]);
+        if night {
+            let hx = if dir { cx - car_w / 2 - 2 } else { cx + car_w / 2 + 2 };
+            cv.circle(hx, cy - car_h / 2, 3, [255, 240, 190]);
+        }
+        // pedestre
+        let pp = ((t * 0.08 + ch as f32 * 0.21) % 1.0) as f32;
+        let px = sx(0.05 + pp * 0.9);
+        let py = road_bot + (hi - road_bot) / 2;
+        let step = ((t * 6.0).sin() * 3.0) as i32;
+        cv.rect(px - 3, py - 16, px + 3, py - 4, [60, 80, 140]);
+        cv.circle(px, py - 20, 4, [225, 190, 160]);
+        cv.rect(px - 3 + step / 2, py - 4, px - 1 + step / 2, py + 4, [40, 40, 50]);
+        cv.rect(px + 1 - step / 2, py - 4, px + 3 - step / 2, py + 4, [40, 40, 50]);
+    }
+    // ruído de sensor + modo noturno (IR)
+    let n = (t * 60.0) as u32;
+    for (i, px) in buf.chunks_exact_mut(3).enumerate() {
+        let r = (hash(i as u32 ^ n.wrapping_mul(2654435761)) & 7) as i16 - 3;
+        if night {
+            let g = ((px[0] as u16 * 3 + px[1] as u16 * 6 + px[2] as u16) / 10) as i16 + r * 2;
+            let g = (g as f32 * 1.6).clamp(0.0, 255.0) as u8;
+            px[0] = g;
+            px[1] = g;
+            px[2] = g;
+        } else {
+            for c in px.iter_mut() {
+                *c = (*c as i16 + r).clamp(0, 255) as u8;
+            }
+        }
+    }
+}
+
+fn demo_loop(sh: &Arc<Shared>, spec: &Spec, ch: u8, ctx: &egui::Context) {
+    let (w, h) = (spec.w, spec.h);
+    let mut buf = vec![0u8; w * h * 3];
+    let mut motion = Motion::new();
+    let mut fpsc = (Instant::now(), 0u32);
+    let t0 = Instant::now();
+    let mut seq = 0u64;
+    let (mut pan, mut tilt, mut zoom) = (0.0f32, 0.0f32, 0.0f32);
+    // um pequeno atraso imita a conexão
+    sleep_unless_stopped(sh, Duration::from_millis(250 + ch as u64 * 120));
+    let fps = if spec.fps_limit > 0 { spec.fps_limit.min(25) } else { 25 };
+    let dt = Duration::from_secs_f32(1.0 / fps as f32);
+    let mut next = Instant::now();
+    while !sh.stop.load(Ordering::Relaxed) {
+        let v = *sh.ptz.lock().unwrap();
+        let step = 1.0 / fps as f32;
+        pan = (pan + v[0] * step * 0.8).clamp(-1.5, 1.5);
+        tilt = (tilt - v[1] * step * 0.3).clamp(-0.3, 0.3);
+        zoom = (zoom + v[2] * step * 0.8).clamp(0.0, 2.0);
+        if buf.len() != w * h * 3 {
+            buf.resize(w * h * 3, 0);
+        }
+        demo_frame(&mut buf, w, h, ch, t0.elapsed().as_secs_f32(), pan, tilt, zoom);
+        seq += 1;
+        publish(sh, &mut buf, &mut motion, &mut fpsc, seq, w, h);
+        ctx.request_repaint();
+        next += dt;
+        let now = Instant::now();
+        if next > now {
+            std::thread::sleep(next - now);
+        } else {
+            next = now;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- gravação
+
+pub struct Recorder {
+    child: Option<Child>,
+    pub started: Instant,
+}
+
+impl Recorder {
+    pub fn start(ffmpeg: &str, url: &str, dir: &Path, seg_min: u32) -> std::io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let pattern = dir.join("%Y%m%d_%H%M%S.mkv");
+        let mut cmd = Command::new(ffmpeg);
+        cmd.args([
+            "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-timeout", "6000000", "-i",
+        ])
+        .arg(url)
+        .args([
+            "-map", "0:v", "-c:v", "copy", "-map", "0:a?", "-c:a", "aac", "-b:a", "64k", "-f", "segment",
+            "-segment_time",
+        ])
+        .arg((seg_min.max(1) * 60).to_string())
+        .args(["-segment_format", "matroska", "-reset_timestamps", "1", "-strftime", "1"])
+        .arg(pattern)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        hidden(&mut cmd);
+        let child = cmd.spawn()?;
+        Ok(Self { child: Some(child), started: Instant::now() })
+    }
+
+    pub fn quit_signal(&mut self) {
+        if let Some(c) = self.child.as_mut() {
+            if let Some(si) = c.stdin.as_mut() {
+                let _ = si.write_all(b"q\n");
+                let _ = si.flush();
+            }
+        }
+    }
+
+    /// Espera o ffmpeg fechar o arquivo; força o fim depois de `ms`.
+    pub fn wait_or_kill(&mut self, ms: u64) {
+        if let Some(mut c) = self.child.take() {
+            let end = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < end {
+                if let Ok(Some(_)) = c.try_wait() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
+    pub fn alive(&mut self) -> bool {
+        match self.child.as_mut() {
+            Some(c) => matches!(c.try_wait(), Ok(None)),
+            None => false,
+        }
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            std::thread::spawn(move || {
+                if let Some(mut si) = c.stdin.take() {
+                    let _ = si.write_all(b"q\n");
+                    let _ = si.flush();
+                }
+                for _ in 0..40 {
+                    if let Ok(Some(_)) = c.try_wait() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                let _ = c.kill();
+                let _ = c.wait();
+            });
+        }
+    }
+}
+
+/// Duração (segundos) de um arquivo via ffprobe.
+pub fn probe_duration(ffmpeg: &str, path: &Path) -> Option<f64> {
+    let probe = ffprobe_path(ffmpeg);
+    let mut cmd = Command::new(probe);
+    cmd.args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    hidden(&mut cmd);
+    let out = cmd.output().ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse::<f64>().ok()
+}
+
+pub fn ffprobe_path(ffmpeg: &str) -> String {
+    if ffmpeg.eq_ignore_ascii_case("ffmpeg") {
+        "ffprobe".into()
+    } else {
+        let p = Path::new(ffmpeg);
+        let name = if p.extension().is_some() { "ffprobe.exe" } else { "ffprobe" };
+        p.with_file_name(name).to_string_lossy().into_owned()
+    }
+}
+
+/// Testa um endereço RTSP. Retorna descrição do vídeo (codec, resolução).
+pub fn test_rtsp(ffmpeg: &str, url: &str) -> Result<String, String> {
+    let mut cmd = Command::new(ffprobe_path(ffmpeg));
+    cmd.args([
+        "-v", "error", "-rtsp_transport", "tcp", "-timeout", "5000000", "-select_streams", "v:0",
+        "-show_entries", "stream=codec_name,width,height", "-of", "csv=p=0",
+    ])
+    .arg(url)
+    .stdin(Stdio::null());
+    hidden(&mut cmd);
+    match cmd.output() {
+        Ok(o) if o.status.success() => {
+            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            let parts: Vec<&str> = s.split(',').collect();
+            if parts.len() >= 3 {
+                Ok(format!("{} {}×{}", parts[0].to_uppercase(), parts[1], parts[2]))
+            } else {
+                Ok(s)
+            }
+        }
+        Ok(o) => Err(humanize(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or(""))),
+        Err(e) => Err(format!("ffprobe indisponível: {e}")),
+    }
+}

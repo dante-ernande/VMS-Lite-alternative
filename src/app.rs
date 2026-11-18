@@ -1,0 +1,1174 @@
+//! Estado do aplicativo e lógica central (fluxos, gravação, eventos).
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
+use egui::{Color32, TextureHandle, TextureOptions};
+
+use crate::config::{ChannelRef, Config, Device, DeviceKind};
+use crate::onvif::{self, Found, PtzCmd, PtzJob};
+use crate::theme::Pal;
+use crate::video::{self, Handle, Recorder, Source, Spec, Status};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Live,
+    Playback,
+    Devices,
+    Events,
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EvKind {
+    Motion,
+    Connection,
+    Record,
+    Snapshot,
+    Ptz,
+    System,
+}
+
+impl EvKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            EvKind::Motion => "Movimento",
+            EvKind::Connection => "Conexão",
+            EvKind::Record => "Gravação",
+            EvKind::Snapshot => "Foto",
+            EvKind::Ptz => "PTZ",
+            EvKind::System => "Sistema",
+        }
+    }
+    pub fn color(self, p: &Pal) -> Color32 {
+        match self {
+            EvKind::Motion => p.warn,
+            EvKind::Connection => Color32::from_rgb(90, 170, 255),
+            EvKind::Record => p.bad,
+            EvKind::Snapshot => p.ok,
+            EvKind::Ptz => Color32::from_rgb(170, 130, 255),
+            EvKind::System => p.dim,
+        }
+    }
+}
+
+pub struct Event {
+    pub time: DateTime<Local>,
+    pub kind: EvKind,
+    pub cam: Option<ChannelRef>,
+    pub source: String,
+    pub text: String,
+}
+
+pub struct LiveStream {
+    pub handle: Handle,
+    pub cam: ChannelRef,
+    pub last_used: Instant,
+    pub tex: Option<TextureHandle>,
+    pub tex_seq: u64,
+    pub last_status: Status,
+    pub motion_seen: Option<Instant>,
+    pub main: bool,
+}
+
+/// Zoom digital de uma tela: fator e centro (em coordenadas da imagem, 0..1).
+#[derive(Clone, Copy)]
+pub struct DZoom {
+    pub cam: ChannelRef,
+    pub z: f32,
+    pub c: egui::Pos2,
+}
+
+pub const ZOOM_MAX: f32 = 8.0;
+
+pub struct TileView {
+    pub tex: Option<egui::TextureId>,
+    pub status: Status,
+    pub fps: f32,
+    pub motion: bool,
+    pub res: [usize; 2],
+}
+
+pub struct RecFile {
+    pub path: PathBuf,
+    pub start: NaiveDateTime,
+    pub dur: f64,
+    pub estimated: bool,
+}
+
+pub struct Player {
+    pub cam: Option<ChannelRef>,
+    pub date: NaiveDate,
+    pub files: Vec<RecFile>,
+    pub scanned: Option<Instant>,
+    pub cur: Option<usize>,
+    pub handle: Option<Handle>,
+    pub tex: Option<TextureHandle>,
+    pub tex_seq: u64,
+    pub base: f64,
+    pub t0: Instant,
+    pub speed: f32,
+    pub paused: bool,
+}
+
+impl Player {
+    pub fn pos(&self) -> f64 {
+        if self.paused || self.handle.is_none() {
+            self.base
+        } else {
+            self.base + self.t0.elapsed().as_secs_f64() * self.speed as f64
+        }
+    }
+}
+
+pub enum Bg {
+    Test(Result<String, String>),
+    Found(Vec<Found>),
+    Snapshot(Result<PathBuf, String>, String),
+    Duration(PathBuf, Option<f64>),
+    FfmpegCheck(Result<String, String>),
+}
+
+pub struct App {
+    pub cfg: Config,
+    pub pal: Pal,
+    pub tab: Tab,
+    pub selected: usize,
+    pub maximized: Option<usize>,
+    pub immersive: bool,
+    pub tile_quality: [u8; 16],
+    pub zoom: HashMap<usize, DZoom>,
+    pub streams: HashMap<String, LiveStream>,
+    pub recorders: HashMap<ChannelRef, Recorder>,
+    pub manual_rec: HashSet<ChannelRef>,
+    pub auto_rec: HashMap<ChannelRef, Instant>,
+    pub rec_retry: HashMap<ChannelRef, Instant>,
+    pub rec_check: Instant,
+    pub events: VecDeque<Event>,
+    pub ev_filter: Option<EvKind>,
+    pub unseen_events: usize,
+    pub motion_last: HashMap<ChannelRef, Instant>,
+    pub ptz_tx: Sender<PtzJob>,
+    pub ptz_rx: Receiver<String>,
+    pub ptz_dir: Option<(f32, f32, f32)>,
+    pub ptz_speed: f32,
+    pub preset: u32,
+    pub bg_tx: Sender<Bg>,
+    pub bg_rx: Receiver<Bg>,
+    pub frame: u64,
+    pub shot: Option<PathBuf>,
+    pub shot_sent: bool,
+    pub toast: Option<(String, Instant)>,
+    pub search: String,
+    pub collapsed: HashSet<u32>,
+    pub tour: bool,
+    pub tour_last: Instant,
+    pub tour_offset: usize,
+    pub form: Option<Device>,
+    pub form_is_new: bool,
+    pub form_show_pass: bool,
+    pub form_test: Option<Result<String, String>>,
+    pub testing: bool,
+    pub found: Option<Vec<Found>>,
+    pub discovering: bool,
+    pub confirm_delete: Option<u32>,
+    pub player: Player,
+    pub durations: HashMap<PathBuf, f64>,
+    pub probing: HashSet<PathBuf>,
+    pub dirty: bool,
+    pub last_save: Instant,
+    pub ffmpeg_info: Option<Result<String, String>>,
+    pub applied_theme: (bool, usize),
+    pub applied_sens: u32,
+}
+
+/// Identificadores de layout exibidos na barra inferior.
+/// 1xx = variações com a mesma quantidade de telas (ex.: 102 = 2 empilhadas).
+pub const LAYOUTS: &[usize] = &[1, 2, 102, 103, 105, 4, 6, 8, 9, 16];
+
+/// Quantidade de telas de um layout.
+pub fn layout_count(id: usize) -> usize {
+    layout_cells(id).len()
+}
+
+pub fn layout_name(id: usize) -> &'static str {
+    match id {
+        1 => "1 tela",
+        2 => "2 telas lado a lado",
+        102 => "2 telas empilhadas (ideal p/ câmera dupla ou panorâmica)",
+        103 => "1 larga + 2 (câmera dupla em destaque)",
+        105 => "1 larga + 4 (câmera dupla em destaque)",
+        4 => "4 telas",
+        6 => "1 grande + 5",
+        8 => "1 grande + 7",
+        9 => "9 telas",
+        _ => "16 telas",
+    }
+}
+
+/// Células normalizadas (x, y, w, h) para cada layout.
+pub fn layout_cells(id: usize) -> Vec<(f32, f32, f32, f32)> {
+    let grid = |k: usize| {
+        let s = 1.0 / k as f32;
+        (0..k * k).map(move |i| ((i % k) as f32 * s, (i / k) as f32 * s, s, s)).collect::<Vec<_>>()
+    };
+    match id {
+        1 => vec![(0.0, 0.0, 1.0, 1.0)],
+        2 => vec![(0.0, 0.0, 0.5, 1.0), (0.5, 0.0, 0.5, 1.0)],
+        102 => vec![(0.0, 0.0, 1.0, 0.5), (0.0, 0.5, 1.0, 0.5)],
+        103 => vec![(0.0, 0.0, 1.0, 0.55), (0.0, 0.55, 0.5, 0.45), (0.5, 0.55, 0.5, 0.45)],
+        105 => {
+            let mut v = vec![(0.0, 0.0, 1.0, 0.62)];
+            for i in 0..4 {
+                v.push((i as f32 * 0.25, 0.62, 0.25, 0.38));
+            }
+            v
+        }
+        4 => grid(2),
+        6 => {
+            let s = 1.0 / 3.0;
+            vec![
+                (0.0, 0.0, 2.0 * s, 2.0 * s),
+                (2.0 * s, 0.0, s, s),
+                (2.0 * s, s, s, s),
+                (0.0, 2.0 * s, s, s),
+                (s, 2.0 * s, s, s),
+                (2.0 * s, 2.0 * s, s, s),
+            ]
+        }
+        8 => {
+            let s = 0.25;
+            let mut v = vec![(0.0, 0.0, 0.75, 0.75)];
+            for i in 0..3 {
+                v.push((0.75, i as f32 * s, s, s));
+            }
+            for i in 0..4 {
+                v.push((i as f32 * s, 0.75, s, s));
+            }
+            v
+        }
+        9 => grid(3),
+        _ => grid(4),
+    }
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, shot: Option<PathBuf>) -> Self {
+        crate::theme::install_fonts(&cc.egui_ctx);
+        let cfg = if shot.is_some() { Config::default() } else { Config::load() };
+        let pal = Pal::new(cfg.dark, cfg.accent);
+        pal.apply(&cc.egui_ctx);
+        let (ptz_res_tx, ptz_rx) = std::sync::mpsc::channel();
+        let ptz_tx = onvif::spawn_worker(ptz_res_tx);
+        let (bg_tx, bg_rx) = std::sync::mpsc::channel();
+        let now = Instant::now();
+        let mut app = Self {
+            pal,
+            tab: Tab::Live,
+            selected: 0,
+            maximized: None,
+            immersive: false,
+            tile_quality: [0; 16],
+            zoom: HashMap::new(),
+            streams: HashMap::new(),
+            recorders: HashMap::new(),
+            manual_rec: HashSet::new(),
+            auto_rec: HashMap::new(),
+            rec_retry: HashMap::new(),
+            rec_check: now,
+            events: VecDeque::new(),
+            ev_filter: None,
+            unseen_events: 0,
+            motion_last: HashMap::new(),
+            ptz_tx,
+            ptz_rx,
+            ptz_dir: None,
+            ptz_speed: 0.5,
+            preset: 1,
+            bg_tx,
+            bg_rx,
+            frame: 0,
+            shot,
+            shot_sent: false,
+            toast: None,
+            search: String::new(),
+            collapsed: HashSet::new(),
+            tour: false,
+            tour_last: now,
+            tour_offset: 0,
+            form: None,
+            form_is_new: false,
+            form_show_pass: false,
+            form_test: None,
+            testing: false,
+            found: None,
+            discovering: false,
+            confirm_delete: None,
+            player: Player {
+                cam: None,
+                date: Local::now().date_naive(),
+                files: Vec::new(),
+                scanned: None,
+                cur: None,
+                handle: None,
+                tex: None,
+                tex_seq: 0,
+                base: 0.0,
+                t0: now,
+                speed: 1.0,
+                paused: false,
+            },
+            durations: HashMap::new(),
+            probing: HashSet::new(),
+            dirty: false,
+            last_save: now,
+            ffmpeg_info: None,
+            applied_theme: (cfg.dark, cfg.accent),
+            applied_sens: 0,
+            cfg,
+        };
+        app.cfg.normalize();
+        if !LAYOUTS.contains(&app.cfg.layout) {
+            app.cfg.layout = 4;
+        }
+        for v in &mut app.cfg.views {
+            if !LAYOUTS.contains(&v.layout) {
+                v.layout = 4;
+            }
+        }
+        app.player.cam = app.cfg.all_channels().first().copied();
+        if let Ok(d) = std::env::var("VMS_LITE_RECDIR") {
+            app.cfg.record_dir = d.into();
+        }
+        if let Ok(t) = std::env::var("VMS_LITE_TAB") {
+            app.tab = match t.as_str() {
+                "playback" => Tab::Playback,
+                "devices" => Tab::Devices,
+                "events" => Tab::Events,
+                "settings" => Tab::Settings,
+                _ => Tab::Live,
+            };
+        }
+        app.log(EvKind::System, None, "VMS Lite iniciado");
+        app.unseen_events = 0;
+        app
+    }
+
+    pub fn saving_allowed(&self) -> bool {
+        self.shot.is_none()
+    }
+
+    pub fn log(&mut self, kind: EvKind, cam: Option<ChannelRef>, text: impl Into<String>) {
+        let source = cam.map(|c| self.cfg.channel_name(c)).unwrap_or_else(|| "Sistema".into());
+        let ev = Event { time: Local::now(), kind, cam, source, text: text.into() };
+        if self.saving_allowed() {
+            let line = format!("{}\t{}\t{}\t{}\n", ev.time.format("%Y-%m-%d %H:%M:%S"), kind.label(), ev.source, ev.text);
+            let dir = self.cfg.record_dir.clone();
+            let _ = std::fs::create_dir_all(&dir);
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("eventos.log")) {
+                let _ = f.write_all(line.as_bytes());
+            }
+        }
+        self.events.push_front(ev);
+        self.events.truncate(1000);
+        if self.tab != Tab::Events {
+            self.unseen_events += 1;
+        }
+    }
+
+    pub fn toast(&mut self, s: impl Into<String>) {
+        self.toast = Some((s.into(), Instant::now()));
+    }
+
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    // ------------------------------------------------------------ mosaico
+
+    pub fn tile_count(&self) -> usize {
+        layout_count(self.cfg.layout)
+    }
+
+    pub fn set_layout(&mut self, id: usize) {
+        self.cfg.layout = id;
+        self.maximized = None;
+        self.selected = self.selected.min(self.tile_count() - 1);
+        self.zoom.clear();
+        self.mark_dirty();
+    }
+
+    /// Salva o mosaico atual na visualização ativa e carrega outra.
+    pub fn switch_view(&mut self, k: usize) {
+        if k >= self.cfg.views.len() {
+            return;
+        }
+        let a = self.cfg.active_view.min(self.cfg.views.len() - 1);
+        self.cfg.views[a].layout = self.cfg.layout;
+        self.cfg.views[a].tiles = self.cfg.tiles.clone();
+        self.cfg.active_view = k;
+        self.cfg.layout = self.cfg.views[k].layout;
+        self.cfg.tiles = self.cfg.views[k].tiles.clone();
+        self.cfg.tiles.resize(16, None);
+        self.tour = false;
+        self.maximized = None;
+        self.selected = 0;
+        self.zoom.clear();
+        self.tile_quality = [0; 16];
+        self.mark_dirty();
+    }
+
+    pub fn add_view(&mut self) {
+        let n = self.cfg.views.len() + 1;
+        self.cfg.views.push(crate::config::View { name: format!("Visualização {n}"), layout: 4, tiles: vec![None; 16] });
+        self.switch_view(self.cfg.views.len() - 1);
+    }
+
+    pub fn remove_view(&mut self, k: usize) {
+        if self.cfg.views.len() <= 1 || k >= self.cfg.views.len() {
+            return;
+        }
+        let active = self.cfg.active_view;
+        if k == active {
+            let other = if k == 0 { 1 } else { k - 1 };
+            self.switch_view(other);
+        }
+        self.cfg.views.remove(k);
+        if self.cfg.active_view > k {
+            self.cfg.active_view -= 1;
+        }
+        self.mark_dirty();
+    }
+
+    /// Zoom digital atual da tela (1.0 = sem zoom).
+    pub fn tile_zoom(&self, i: usize, cam: Option<ChannelRef>) -> Option<DZoom> {
+        let z = self.zoom.get(&i)?;
+        (Some(z.cam) == cam && z.z > 1.001).then_some(*z)
+    }
+
+    /// Câmera exibida em cada posição (considera a ronda automática).
+    pub fn tile_cam(&self, i: usize) -> Option<ChannelRef> {
+        if self.tour {
+            let all = self.cfg.all_channels();
+            if all.is_empty() {
+                return None;
+            }
+            let n = self.tile_count();
+            if all.len() <= n {
+                return all.get(i).copied();
+            }
+            Some(all[(self.tour_offset + i) % all.len()])
+        } else {
+            self.cfg.tiles.get(i).copied().flatten().filter(|c| {
+                self.cfg.device(c.device).map(|d| c.ch <= d.channels.max(1)).unwrap_or(false)
+            })
+        }
+    }
+
+    pub fn tile_main(&self, i: usize) -> bool {
+        match self.tile_quality[i.min(15)] {
+            1 => true,
+            2 => false,
+            _ => {
+                !self.cfg.auto_substream
+                    || self.maximized.is_some()
+                    || self.tile_count() <= 2
+                    || self.tile_zoom(i, self.tile_cam(i)).is_some()
+            }
+        }
+    }
+
+    pub fn visible_tiles(&self) -> Vec<usize> {
+        match self.maximized {
+            Some(m) => vec![m],
+            None => (0..self.tile_count()).collect(),
+        }
+    }
+
+    fn stream_spec(&self, c: ChannelRef, main: bool) -> Option<(String, Spec)> {
+        let d = self.cfg.device(c.device)?;
+        let sens = if self.cfg.motion_enabled { self.cfg.motion_sensitivity.max(0.01) } else { 0.0 };
+        Some(match d.kind {
+            DeviceKind::Demo => {
+                let (w, h) = if main { (960, 540) } else { (480, 270) };
+                (
+                    format!("demo|{}|{}|{}", c.device, c.ch, main),
+                    Spec { source: Source::Demo { ch: c.ch }, w, h, fps_limit: if main { 25 } else { self.cfg.grid_fps }, ffmpeg: String::new(), sens },
+                )
+            }
+            DeviceKind::Rtsp => {
+                let url = d.rtsp_url(c.ch, main);
+                let (w, h, fps) = if main {
+                    if self.cfg.single_1080 { (1920, 1080, 0) } else { (1280, 720, 0) }
+                } else {
+                    (640, 360, self.cfg.grid_fps)
+                };
+                (
+                    format!("{url}|{w}|{fps}|{}|{}", self.cfg.hwaccel, self.cfg.ffmpeg),
+                    Spec {
+                        source: Source::Rtsp { url, hwaccel: self.cfg.hwaccel },
+                        w,
+                        h,
+                        fps_limit: fps,
+                        ffmpeg: self.cfg.ffmpeg.clone(),
+                        sens,
+                    },
+                )
+            }
+        })
+    }
+
+    /// Garante que o fluxo exista e devolve sua chave.
+    pub fn touch_stream(&mut self, ctx: &egui::Context, c: ChannelRef, main: bool) -> Option<String> {
+        let (key, spec) = self.stream_spec(c, main)?;
+        let now = Instant::now();
+        if let Some(s) = self.streams.get_mut(&key) {
+            s.last_used = now;
+        } else {
+            let handle = video::start(spec, ctx.clone());
+            self.streams.insert(
+                key.clone(),
+                LiveStream { handle, cam: c, last_used: now, tex: None, tex_seq: 0, last_status: Status::Connecting, motion_seen: None, main },
+            );
+        }
+        Some(key)
+    }
+
+    /// Atualiza a textura do fluxo (somente quando há quadro novo).
+    pub fn view(&mut self, ctx: &egui::Context, key: &str) -> Option<TileView> {
+        let s = self.streams.get_mut(key)?;
+        let inner = s.handle.shared.inner.lock().ok()?;
+        let status = inner.status.clone();
+        if inner.seq != s.tex_seq && !inner.rgb.is_empty() && inner.rgb.len() == inner.w * inner.h * 3 {
+            let img = egui::ColorImage::from_rgb([inner.w, inner.h], &inner.rgb);
+            match &mut s.tex {
+                Some(t) => t.set(img, TextureOptions::LINEAR),
+                None => s.tex = Some(ctx.load_texture(key, img, TextureOptions::LINEAR)),
+            }
+            s.tex_seq = inner.seq;
+        }
+        let motion = inner.motion_at.map(|t| t.elapsed() < Duration::from_secs(3)).unwrap_or(false);
+        let v = TileView {
+            tex: if inner.seq > 0 { s.tex.as_ref().map(|t| t.id()) } else { None },
+            status,
+            fps: inner.fps,
+            motion,
+            res: [inner.w, inner.h],
+        };
+        Some(v)
+    }
+
+    pub fn cam_stream_key(&self, c: ChannelRef) -> Option<&String> {
+        let mut best: Option<&String> = None;
+        for (k, s) in &self.streams {
+            if s.cam == c {
+                if best.is_none() || s.main {
+                    best = Some(k);
+                }
+            }
+        }
+        best
+    }
+
+    pub fn cam_status(&self, c: ChannelRef) -> Option<Status> {
+        let k = self.cam_stream_key(c)?;
+        let s = self.streams.get(k)?;
+        let st = s.handle.shared.inner.lock().ok()?.status.clone();
+        Some(st)
+    }
+
+    /// Mantém vivos os fluxos do mosaico mesmo em outras abas (detecção de
+    /// movimento continua e a volta para "Ao vivo" é instantânea).
+    fn keep_grid_alive(&mut self, ctx: &egui::Context) {
+        for i in self.visible_tiles() {
+            if let Some(c) = self.tile_cam(i) {
+                let main = self.tile_main(i);
+                self.touch_stream(ctx, c, main);
+            }
+        }
+    }
+
+    fn gc_streams(&mut self) {
+        let before = self.streams.len();
+        self.streams.retain(|_, s| s.last_used.elapsed() < Duration::from_millis(1500));
+        let _ = before;
+    }
+
+    fn watch_streams(&mut self) {
+        let mut evs: Vec<(EvKind, ChannelRef, String)> = Vec::new();
+        let mut motions: Vec<ChannelRef> = Vec::new();
+        for s in self.streams.values_mut() {
+            let Ok(inner) = s.handle.shared.inner.lock() else { continue };
+            let st = inner.status.clone();
+            if st != s.last_status {
+                match (&s.last_status, &st) {
+                    (Status::Connecting, Status::Live) => evs.push((EvKind::Connection, s.cam, "Conectada".into())),
+                    (Status::Error(_), Status::Live) => evs.push((EvKind::Connection, s.cam, "Reconectada".into())),
+                    (Status::Live, Status::Error(e)) => evs.push((EvKind::Connection, s.cam, format!("Conexão perdida: {e}"))),
+                    (Status::Connecting, Status::Error(e)) => {
+                        evs.push((EvKind::Connection, s.cam, format!("Falha ao conectar: {e}")))
+                    }
+                    _ => {}
+                }
+                let keep_error = matches!(s.last_status, Status::Error(_)) && st == Status::Connecting;
+                if !keep_error {
+                    s.last_status = st;
+                }
+            }
+            if let Some(t) = inner.motion_at {
+                if s.motion_seen != Some(t) {
+                    s.motion_seen = Some(t);
+                    motions.push(s.cam);
+                }
+            }
+        }
+        // evita repetir "Falha ao conectar" a cada nova tentativa
+        for (k, c, t) in evs {
+            if k == EvKind::Connection && t.starts_with("Falha") {
+                let same = self.events.iter().take(30).any(|e| e.cam == Some(c) && e.text == t);
+                if same {
+                    continue;
+                }
+            }
+            self.log(k, Some(c), t);
+        }
+        for c in motions {
+            let fresh = self.motion_last.get(&c).map(|t| t.elapsed() > Duration::from_secs(20)).unwrap_or(true);
+            if fresh {
+                self.motion_last.insert(c, Instant::now());
+                self.log(EvKind::Motion, Some(c), "Movimento detectado");
+            }
+            if self.cfg.motion_record {
+                if let Some(d) = self.cfg.device(c.device) {
+                    if d.kind == DeviceKind::Rtsp {
+                        let until = Instant::now() + Duration::from_secs(self.cfg.motion_record_secs.max(5) as u64);
+                        self.auto_rec.insert(c, until);
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ gravação
+
+    pub fn is_recording(&self, c: ChannelRef) -> bool {
+        self.recorders.contains_key(&c)
+    }
+
+    pub fn toggle_record(&mut self, c: ChannelRef) {
+        let Some(d) = self.cfg.device(c.device) else { return };
+        if d.kind == DeviceKind::Demo {
+            self.toast("Gravação disponível só em câmeras reais");
+            return;
+        }
+        if self.manual_rec.remove(&c) {
+            self.auto_rec.remove(&c);
+        } else {
+            self.manual_rec.insert(c);
+            self.rec_retry.remove(&c);
+        }
+        self.rec_check = Instant::now() - Duration::from_secs(5);
+    }
+
+    fn manage_recorders(&mut self) {
+        if self.rec_check.elapsed() < Duration::from_millis(700) {
+            return;
+        }
+        self.rec_check = Instant::now();
+        let now = Instant::now();
+        self.auto_rec.retain(|_, t| *t > now);
+        let wanted: HashSet<ChannelRef> = self.manual_rec.iter().chain(self.auto_rec.keys()).copied().collect();
+        let stop: Vec<ChannelRef> = self.recorders.keys().filter(|c| !wanted.contains(c)).copied().collect();
+        for c in stop {
+            if let Some(r) = self.recorders.remove(&c) {
+                let secs = r.started.elapsed().as_secs();
+                drop(r);
+                self.log(EvKind::Record, Some(c), format!("Gravação encerrada ({} min {} s)", secs / 60, secs % 60));
+            }
+        }
+        for c in wanted {
+            let alive = self.recorders.get_mut(&c).map(|r| r.alive()).unwrap_or(false);
+            if alive {
+                continue;
+            }
+            if self.recorders.remove(&c).is_some() {
+                self.log(EvKind::Record, Some(c), "Gravação interrompida — tentando de novo");
+                self.rec_retry.insert(c, now + Duration::from_secs(5));
+            }
+            if self.rec_retry.get(&c).map(|t| *t > now).unwrap_or(false) {
+                continue;
+            }
+            let Some(d) = self.cfg.device(c.device).cloned() else { continue };
+            let url = d.rtsp_url(c.ch, true);
+            let dir = self.cfg.cam_dir(c);
+            match Recorder::start(&self.cfg.ffmpeg, &url, &dir, self.cfg.segment_minutes) {
+                Ok(r) => {
+                    self.recorders.insert(c, r);
+                    let why = if self.manual_rec.contains(&c) { "Gravação iniciada" } else { "Gravação por movimento iniciada" };
+                    self.log(EvKind::Record, Some(c), why);
+                }
+                Err(e) => {
+                    self.rec_retry.insert(c, now + Duration::from_secs(15));
+                    self.log(EvKind::Record, Some(c), format!("Não foi possível gravar: {e}"));
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ fotos
+
+    pub fn snapshot(&mut self, c: ChannelRef) {
+        let Some(key) = self.cam_stream_key(c).cloned() else {
+            self.toast("Abra a câmera no mosaico para tirar uma foto");
+            return;
+        };
+        let Some(s) = self.streams.get(&key) else { return };
+        let (rgb, w, h) = {
+            let i = s.handle.shared.inner.lock().unwrap();
+            (i.rgb.clone(), i.w, i.h)
+        };
+        let name = self.cfg.channel_name(c);
+        self.save_png(rgb, w, h, name);
+    }
+
+    pub fn save_png(&mut self, rgb: Vec<u8>, w: usize, h: usize, name: String) {
+        if rgb.len() != w * h * 3 || rgb.is_empty() {
+            self.toast("Ainda sem imagem para salvar");
+            return;
+        }
+        let dir = self.cfg.snapshot_dir.clone();
+        let tx = self.bg_tx.clone();
+        let safe: String = name.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
+        let file = dir.join(format!("{}_{}.png", safe, Local::now().format("%Y%m%d_%H%M%S")));
+        std::thread::spawn(move || {
+            let r = (|| -> Result<PathBuf, String> {
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let img = image::RgbImage::from_raw(w as u32, h as u32, rgb).ok_or("imagem inválida")?;
+                img.save(&file).map_err(|e| e.to_string())?;
+                Ok(file)
+            })();
+            let _ = tx.send(Bg::Snapshot(r, name));
+        });
+    }
+
+    // ------------------------------------------------------------ PTZ
+
+    pub fn ptz(&mut self, c: ChannelRef, cmd: PtzCmd) {
+        let Some(d) = self.cfg.device(c.device).cloned() else { return };
+        if d.kind == DeviceKind::Demo {
+            let v = match cmd {
+                PtzCmd::Move { pan, tilt, zoom } => [pan, tilt, zoom],
+                _ => [0.0; 3],
+            };
+            for s in self.streams.values() {
+                if s.cam == c {
+                    *s.handle.shared.ptz.lock().unwrap() = v;
+                }
+            }
+            return;
+        }
+        let _ = self.ptz_tx.send(PtzJob { device: d, ch: c.ch, cmd });
+    }
+
+    // ------------------------------------------------------------ reprodução
+
+    pub fn scan_recordings(&mut self) {
+        self.player.scanned = Some(Instant::now());
+        self.player.files.clear();
+        let Some(c) = self.player.cam else { return };
+        let dir = self.cfg.cam_dir(c);
+        let date = self.player.date;
+        let mut files: Vec<(PathBuf, NaiveDateTime)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else { continue };
+                if let Ok(t) = NaiveDateTime::parse_from_str(stem, "%Y%m%d_%H%M%S") {
+                    if t.date() == date {
+                        files.push((p, t));
+                    }
+                }
+            }
+        }
+        files.sort_by_key(|f| f.1);
+        let now = Local::now().naive_local();
+        let seg = self.cfg.segment_minutes.max(1) as f64 * 60.0;
+        for i in 0..files.len() {
+            let (p, t) = files[i].clone();
+            let next = files.get(i + 1).map(|f| f.1);
+            let (dur, est) = match self.durations.get(&p) {
+                Some(d) => (*d, false),
+                None => {
+                    if !self.probing.contains(&p) {
+                        self.probing.insert(p.clone());
+                        let tx = self.bg_tx.clone();
+                        let ff = self.cfg.ffmpeg.clone();
+                        let pp = p.clone();
+                        std::thread::spawn(move || {
+                            let d = video::probe_duration(&ff, &pp);
+                            let _ = tx.send(Bg::Duration(pp, d));
+                        });
+                    }
+                    let limit = next.unwrap_or(now);
+                    (((limit - t).num_milliseconds() as f64 / 1000.0).clamp(1.0, seg), true)
+                }
+            };
+            self.player.files.push(RecFile { path: p, start: t, dur, estimated: est });
+        }
+    }
+
+    pub fn play_file(&mut self, ctx: &egui::Context, idx: usize, offset: f64) {
+        let Some(f) = self.player.files.get(idx) else { return };
+        let spec = Spec {
+            source: Source::File { path: f.path.clone(), offset, speed: self.player.speed },
+            w: 1280,
+            h: 720,
+            fps_limit: 0,
+            ffmpeg: self.cfg.ffmpeg.clone(),
+            sens: 0.0,
+        };
+        self.player.handle = Some(video::start(spec, ctx.clone()));
+        self.player.cur = Some(idx);
+        self.player.base = offset;
+        self.player.t0 = Instant::now();
+        self.player.paused = false;
+        self.player.tex_seq = 0;
+    }
+
+    /// Procura o arquivo que cobre o horário (segundos desde 00:00).
+    pub fn seek_day(&mut self, ctx: &egui::Context, secs: f64) {
+        let day0 = self.player.date.and_hms_opt(0, 0, 0).unwrap();
+        let mut target: Option<(usize, f64)> = None;
+        for (i, f) in self.player.files.iter().enumerate() {
+            let s = (f.start - day0).num_seconds() as f64;
+            if secs >= s && secs < s + f.dur {
+                target = Some((i, secs - s));
+                break;
+            }
+            if s > secs {
+                target = Some((i, 0.0));
+                break;
+            }
+        }
+        match target {
+            Some((i, off)) => self.play_file(ctx, i, off),
+            None => self.toast("Nenhuma gravação neste horário"),
+        }
+    }
+
+    pub fn stop_player(&mut self) {
+        self.player.handle = None;
+        self.player.cur = None;
+        self.player.base = 0.0;
+        self.player.paused = false;
+    }
+
+    fn tick_player(&mut self, ctx: &egui::Context) {
+        let mut ended = false;
+        if let Some(h) = &self.player.handle {
+            let inner = h.shared.inner.lock().unwrap();
+            if inner.seq != self.player.tex_seq && inner.rgb.len() == inner.w * inner.h * 3 && !inner.rgb.is_empty() {
+                let img = egui::ColorImage::from_rgb([inner.w, inner.h], &inner.rgb);
+                match &mut self.player.tex {
+                    Some(t) => t.set(img, TextureOptions::LINEAR),
+                    None => self.player.tex = Some(ctx.load_texture("player", img, TextureOptions::LINEAR)),
+                }
+                self.player.tex_seq = inner.seq;
+            }
+            if inner.status == Status::Ended {
+                ended = true;
+            }
+            if let Status::Error(e) = &inner.status {
+                let e = e.clone();
+                drop(inner);
+                self.toast(e);
+                self.player.handle = None;
+                return;
+            }
+        }
+        if ended {
+            let next = self.player.cur.map(|i| i + 1).filter(|i| *i < self.player.files.len());
+            match next {
+                Some(i) => self.play_file(ctx, i, 0.0),
+                None => {
+                    self.player.handle = None;
+                    self.player.paused = true;
+                }
+            }
+        }
+        if self.player.handle.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+    }
+
+    // ------------------------------------------------------------ tarefas de fundo
+
+    fn drain_bg(&mut self) {
+        while let Ok(msg) = self.bg_rx.try_recv() {
+            match msg {
+                Bg::Test(r) => {
+                    self.testing = false;
+                    self.form_test = Some(r);
+                }
+                Bg::Found(v) => {
+                    self.discovering = false;
+                    let n = v.len();
+                    self.found = Some(v);
+                    self.log(EvKind::System, None, format!("Busca na rede: {n} câmera(s) ONVIF encontrada(s)"));
+                }
+                Bg::Snapshot(r, name) => match r {
+                    Ok(p) => {
+                        let f = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                        self.toast(format!("Foto salva: {f}"));
+                        let ev = Event { time: Local::now(), kind: EvKind::Snapshot, cam: None, source: name, text: format!("Foto salva ({f})") };
+                        self.events.push_front(ev);
+                        if self.tab != Tab::Events {
+                            self.unseen_events += 1;
+                        }
+                    }
+                    Err(e) => self.toast(format!("Erro ao salvar foto: {e}")),
+                },
+                Bg::Duration(p, d) => {
+                    self.probing.remove(&p);
+                    if let Some(d) = d {
+                        self.durations.insert(p.clone(), d);
+                        for f in &mut self.player.files {
+                            if f.path == p {
+                                f.dur = d;
+                                f.estimated = false;
+                            }
+                        }
+                    }
+                }
+                Bg::FfmpegCheck(r) => self.ffmpeg_info = Some(r),
+            }
+        }
+        while let Ok(m) = self.ptz_rx.try_recv() {
+            self.log(EvKind::Ptz, None, m.clone());
+            self.toast(m);
+        }
+    }
+
+    pub fn start_test(&mut self, d: &Device) {
+        self.testing = true;
+        self.form_test = None;
+        let tx = self.bg_tx.clone();
+        let ff = self.cfg.ffmpeg.clone();
+        let url = d.rtsp_url(1, false);
+        std::thread::spawn(move || {
+            let _ = tx.send(Bg::Test(video::test_rtsp(&ff, &url)));
+        });
+    }
+
+    pub fn start_discovery(&mut self) {
+        self.discovering = true;
+        let tx = self.bg_tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Bg::Found(onvif::discover()));
+        });
+    }
+
+    pub fn check_ffmpeg(&mut self) {
+        let tx = self.bg_tx.clone();
+        let ff = self.cfg.ffmpeg.clone();
+        std::thread::spawn(move || {
+            let mut cmd = std::process::Command::new(&ff);
+            cmd.arg("-version").stdin(std::process::Stdio::null());
+            video::hidden(&mut cmd);
+            let r = match cmd.output() {
+                Ok(o) => Ok(String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("ffmpeg").chars().take(60).collect()),
+                Err(e) => Err(format!("não encontrado ({e})")),
+            };
+            let _ = tx.send(Bg::FfmpegCheck(r));
+        });
+    }
+
+    pub fn open_folder(&self, p: &std::path::Path) {
+        let _ = std::fs::create_dir_all(p);
+        let _ = std::process::Command::new("explorer").arg(p).spawn();
+    }
+
+    pub fn remove_device(&mut self, id: u32) {
+        let name = self.cfg.device(id).map(|d| d.name.clone()).unwrap_or_default();
+        self.cfg.devices.retain(|d| d.id != id);
+        for t in self.cfg.tiles.iter_mut() {
+            if t.map(|c| c.device == id).unwrap_or(false) {
+                *t = None;
+            }
+        }
+        self.manual_rec.retain(|c| c.device != id);
+        self.auto_rec.retain(|c, _| c.device != id);
+        if self.player.cam.map(|c| c.device == id).unwrap_or(false) {
+            self.player.cam = self.cfg.all_channels().first().copied();
+            self.stop_player();
+            self.player.scanned = None;
+        }
+        self.log(EvKind::System, None, format!("Dispositivo removido: {name}"));
+        self.mark_dirty();
+    }
+
+    pub fn open_device_in_grid(&mut self, id: u32) {
+        let Some(d) = self.cfg.device(id) else { return };
+        let n = d.channels.max(1) as usize;
+        let layout = [1usize, 2, 4, 6, 8, 9, 16].into_iter().find(|l| layout_count(*l) >= n).unwrap_or(16);
+        self.tour = false;
+        self.zoom.clear();
+        if n == 1 {
+            let i = self.selected.min(self.tile_count() - 1);
+            self.cfg.tiles[i] = Some(ChannelRef { device: id, ch: 1 });
+        } else {
+            for i in 0..16 {
+                self.cfg.tiles[i] = if i < n { Some(ChannelRef { device: id, ch: i as u8 + 1 }) } else { None };
+            }
+            self.cfg.layout = layout;
+        }
+        self.maximized = None;
+        self.tab = Tab::Live;
+        self.mark_dirty();
+    }
+
+    /// Coloca a câmera na posição selecionada e avança para a próxima.
+    pub fn place_cam(&mut self, c: ChannelRef) {
+        self.tour = false;
+        let n = self.tile_count();
+        let i = self.selected.min(n - 1);
+        self.cfg.tiles[i] = Some(c);
+        self.selected = (i + 1) % n;
+        self.mark_dirty();
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frame += 1;
+        if self.applied_theme != (self.cfg.dark, self.cfg.accent) {
+            self.applied_theme = (self.cfg.dark, self.cfg.accent);
+            self.pal = Pal::new(self.cfg.dark, self.cfg.accent);
+            self.pal.apply(ctx);
+        }
+        let sens = if self.cfg.motion_enabled { self.cfg.motion_sensitivity.max(0.01) } else { 0.0 };
+        if sens.to_bits() != self.applied_sens {
+            self.applied_sens = sens.to_bits();
+            for s in self.streams.values() {
+                s.handle.shared.sens.store(sens.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        self.drain_bg();
+
+        // ronda automática
+        if self.tour && self.tab == Tab::Live {
+            let secs = self.cfg.tour_seconds.max(3) as u64;
+            if self.tour_last.elapsed() >= Duration::from_secs(secs) {
+                self.tour_last = Instant::now();
+                let all = self.cfg.all_channels().len().max(1);
+                self.tour_offset = (self.tour_offset + self.tile_count()) % all;
+            }
+            ctx.request_repaint_after(Duration::from_secs(secs) - self.tour_last.elapsed().min(Duration::from_secs(secs)));
+        }
+
+        // atalhos
+        let (f11, esc) = ctx.input(|i| (i.key_pressed(egui::Key::F11), i.key_pressed(egui::Key::Escape)));
+        if f11 {
+            self.immersive = !self.immersive;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.immersive));
+        }
+        if esc {
+            if self.immersive {
+                self.immersive = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            } else if self.maximized.is_some() {
+                self.maximized = None;
+            }
+        }
+
+        crate::live::top_bar(self, ctx);
+        match self.tab {
+            Tab::Live => crate::live::page(self, ctx),
+            Tab::Playback => crate::pages::playback(self, ctx),
+            Tab::Devices => crate::pages::devices(self, ctx),
+            Tab::Events => crate::pages::events(self, ctx),
+            Tab::Settings => crate::pages::settings(self, ctx),
+        }
+        crate::live::toast_overlay(self, ctx);
+
+        self.keep_grid_alive(ctx);
+        if self.tab == Tab::Playback {
+            self.tick_player(ctx);
+        } else if self.player.handle.is_some() {
+            self.player.base = self.player.pos();
+            self.player.handle = None;
+            self.player.paused = true;
+        }
+        self.gc_streams();
+        self.watch_streams();
+        self.manage_recorders();
+
+        if !self.recorders.is_empty() || !self.auto_rec.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+        ctx.request_repaint_after(Duration::from_secs(1)); // relógio
+
+        if self.dirty && self.last_save.elapsed() > Duration::from_millis(800) {
+            self.dirty = false;
+            self.last_save = Instant::now();
+            if self.saving_allowed() {
+                self.cfg.save();
+            }
+        }
+
+        // --screenshot: ~120 quadros, salva a janela e fecha
+        if let Some(path) = self.shot.clone() {
+            ctx.request_repaint();
+            if self.frame >= 120 && !self.shot_sent {
+                self.shot_sent = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            }
+            let img = ctx.input(|i| {
+                i.raw.events.iter().find_map(|e| match e {
+                    egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                    _ => None,
+                })
+            });
+            if let Some(img) = img {
+                let [w, h] = img.size;
+                let mut bytes = Vec::with_capacity(w * h * 4);
+                for p in &img.pixels {
+                    bytes.extend_from_slice(&[p.r(), p.g(), p.b(), 255]);
+                }
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                if let Some(im) = image::RgbaImage::from_raw(w as u32, h as u32, bytes) {
+                    let _ = im.save(&path);
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            if self.frame > 600 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        if self.saving_allowed() {
+            self.cfg.save();
+        }
+        for r in self.recorders.values_mut() {
+            r.quit_signal();
+        }
+        for r in self.recorders.values_mut() {
+            r.wait_or_kill(3000);
+        }
+        self.recorders.clear();
+        self.streams.clear();
+        self.player.handle = None;
+        // dá tempo ao ffmpeg de fechar os arquivos de gravação
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
