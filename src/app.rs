@@ -438,6 +438,11 @@ impl App {
                 _ => Tab::Live,
             };
         }
+        match std::env::var("VMS_LITE_PANEL").as_deref() {
+            Ok("perf") => app.show_perf = true,
+            Ok("help") => app.show_help = true,
+            _ => {}
+        }
         if app.shot.is_none() {
             crate::i18n::set(&app.cfg.lang);
             app.tray = Some(crate::tray::Tray::new(&cc.egui_ctx, (tr("Abrir o VMS Lite"), tr("Sair"))));

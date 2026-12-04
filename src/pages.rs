@@ -796,6 +796,7 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                                 .size(12.0)
                                 .color(p.dim),
                         );
+                        ui.checkbox(&mut app.cfg.adaptive_res, tr("Resolução adaptativa: com 6 telas ou mais, cada tela recebe só a resolução que cabe nela"));
                         ui.checkbox(&mut app.cfg.hwaccel, tr("Usar a placa de vídeo para decodificar (recomendado)"));
                         ui.checkbox(&mut app.cfg.fill_tiles, tr("Preencher as telas do mosaico (corta um pouco as bordas)"));
                         ui.horizontal(|ui| {

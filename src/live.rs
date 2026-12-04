@@ -356,7 +356,15 @@ fn device_tree(app: &mut App, ui: &mut Ui) {
                 }
                 for (ch, st) in chans.iter().zip(sts) {
                     let c = ChannelRef { device: d.id, ch: *ch };
-                    channel_row(app, ui, c, if d.channels > 1 { trf("Canal {}", &[&ch]) } else { tr("Vídeo principal").into() }, st);
+                    let custom = d.chan(*ch).name.trim().to_string();
+                    let label = if !custom.is_empty() {
+                        custom
+                    } else if d.channels > 1 {
+                        trf("Canal {}", &[&ch])
+                    } else {
+                        tr("Vídeo principal").into()
+                    };
+                    channel_row(app, ui, c, label, st);
                 }
             }
         }
@@ -595,18 +603,25 @@ fn toolbar(app: &mut App, ui: &mut Ui) {
         // sem espaço para os textos (janela estreita, idiomas com palavras
         // longas), os botões da câmera mostram só o ícone
         let sel_cam = app.tile_cam(app.selected);
-        let labels = [tr("⏺  Gravar"), tr("📷  Foto"), tr("🔊  Som"), tr("PTZ ▸")];
-        let need: f32 = ui.fonts(|f| {
-            labels.iter().map(|l| f.layout_no_wrap(l.to_string(), FontId::proportional(13.5), Color32::WHITE).size().x + 30.0).sum::<f32>()
-        }) + 70.0;
-        let compact = sel_cam.is_some() && ui.available_width() < need;
-        let short = |s: &str| -> String {
-            if compact {
-                s.split("  ").next().unwrap_or(s).to_string()
-            } else {
-                s.to_string()
-            }
+        // largura real do grupo com textos, medida no último quadro em que coube
+        let wkey = Id::new(("toolbar_full_w", app.cfg.lang.clone()));
+        let full_w = ui.ctx().memory(|m| m.data.get_temp::<f32>(wkey)).unwrap_or(0.0);
+        // em etapas: primeiro só a Foto vira ícone, depois todos
+        let photo_save = ui.fonts(|f| {
+            let w = |t: &str| f.layout_no_wrap(t.to_string(), FontId::proportional(13.5), Color32::WHITE).size().x;
+            w(tr("📷  Foto")) - w("📷")
+        });
+        let avail = ui.available_width();
+        let level = if sel_cam.is_none() || avail >= full_w + 4.0 {
+            0
+        } else if avail >= full_w - photo_save + 4.0 {
+            1
+        } else {
+            2
         };
+        let compact = level > 0;
+        let icon_only = |s: &str| s.split("  ").next().unwrap_or(s).to_string();
+        let short = |s: &str| -> String { if level >= 2 { icon_only(s) } else { s.to_string() } };
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if tool_btn(ui, &p, "⛶", app.immersive, p.accent).on_hover_text(tr("Tela cheia · F11 (Esc para sair)")).clicked() {
                 app.immersive = !app.immersive;
@@ -624,15 +639,19 @@ fn toolbar(app: &mut App, ui: &mut Ui) {
                 if tool_btn(ui, &p, &short(lrec), rec, p.bad).on_hover_text(lrec).clicked() {
                     app.toggle_record(c);
                 }
-                if tool_btn(ui, &p, &short(tr("📷  Foto")), false, p.accent).on_hover_text(tr("📷  Foto")).clicked() {
+                let lphoto = if level >= 1 { icon_only(tr("📷  Foto")) } else { tr("📷  Foto").to_string() };
+                if tool_btn(ui, &p, &lphoto, false, p.accent).on_hover_text(tr("📷  Foto")).clicked() {
                     app.snapshot(c);
                 }
                 let on = app.audio_want == Some(c);
-                if tool_btn(ui, &p, &short(if on { tr("🔊  Som") } else { tr("🔇  Som") }), on, p.accent)
-                    .on_hover_text(tr("Ouvir o som do ambiente desta câmera · M"))
-                    .clicked()
-                {
+                let snd = tool_btn(ui, &p, &short(if on { tr("🔊  Som") } else { tr("🔇  Som") }), on, p.accent)
+                    .on_hover_text(tr("Ouvir o som do ambiente desta câmera · M"));
+                if snd.clicked() {
                     app.toggle_audio(c);
+                }
+                if !compact {
+                    let w = ui.max_rect().right() - snd.rect.left();
+                    ui.ctx().memory_mut(|m| m.data.insert_temp(wkey, w));
                 }
             }
         });
