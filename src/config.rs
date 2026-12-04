@@ -62,7 +62,7 @@ impl Default for Device {
     fn default() -> Self {
         Self {
             id: 0,
-            name: "Nova câmera".into(),
+            name: crate::i18n::tr("Nova câmera").into(),
             kind: DeviceKind::Rtsp,
             host: "192.168.1.10".into(),
             rtsp_port: 554,
@@ -71,7 +71,7 @@ impl Default for Device {
             password: String::new(),
             channels: 1,
             path_template: RTSP_PRESETS[0].1.into(),
-            group: "Casa".into(),
+            group: crate::i18n::tr("Casa").into(),
             chans: Vec::new(),
         }
     }
@@ -136,7 +136,7 @@ impl Device {
         if self.channels <= 1 {
             self.name.clone()
         } else {
-            format!("{} · Canal {}", self.name, ch)
+            crate::i18n::trf("{} · Canal {}", &[&self.name, &ch])
         }
     }
 }
@@ -224,11 +224,11 @@ impl Default for Config {
     fn default() -> Self {
         let demo = Device {
             id: 1,
-            name: "Demonstração".into(),
+            name: crate::i18n::tr("Demonstração").into(),
             kind: DeviceKind::Demo,
             host: "demo".into(),
             channels: 4,
-            group: "Exemplo".into(),
+            group: crate::i18n::tr("Exemplo").into(),
             ..Default::default()
         };
         let mut tiles = vec![None; 16];
@@ -295,8 +295,8 @@ impl Config {
     pub fn normalize(&mut self) {
         self.tiles.resize(16, None);
         if self.views.is_empty() {
-            self.views.push(View { name: "Visualização 1".into(), layout: self.layout, tiles: self.tiles.clone() });
-            self.views.push(View { name: "Visualização 2".into(), layout: 2, tiles: vec![None; 16] });
+            self.views.push(View { name: crate::i18n::trf("Visualização {}", &[&1]), layout: self.layout, tiles: self.tiles.clone() });
+            self.views.push(View { name: crate::i18n::trf("Visualização {}", &[&2]), layout: 2, tiles: vec![None; 16] });
             self.active_view = 0;
         }
         for v in &mut self.views {
@@ -329,7 +329,7 @@ impl Config {
     pub fn channel_name(&self, c: ChannelRef) -> String {
         self.device(c.device)
             .map(|d| d.channel_name(c.ch))
-            .unwrap_or_else(|| "Câmera removida".into())
+            .unwrap_or_else(|| crate::i18n::tr("Câmera removida").into())
     }
 
     pub fn all_channels(&self) -> Vec<ChannelRef> {

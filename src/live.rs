@@ -14,6 +14,7 @@ use crate::config::{ChannelRef, DeviceKind};
 use crate::onvif::PtzCmd;
 use crate::theme::{semi, Pal};
 use crate::video::Status;
+use crate::i18n::{tr, trf};
 
 pub fn card(p: &Pal) -> egui::Frame {
     egui::Frame::new()
@@ -24,7 +25,7 @@ pub fn card(p: &Pal) -> egui::Frame {
 }
 
 pub fn section_title(ui: &mut Ui, p: &Pal, s: &str) {
-    ui.label(RichText::new(s.to_uppercase()).size(11.0).color(p.dim).strong());
+    ui.label(RichText::new(tr(s).to_uppercase()).size(11.0).color(p.dim).strong());
 }
 
 pub fn status_color(p: &Pal, s: Option<&Status>) -> Color32 {
@@ -58,14 +59,14 @@ pub fn top_bar(app: &mut App, ctx: &egui::Context) {
             ui.horizontal_centered(|ui| {
                 logo(ui, &p);
                 ui.add_space(4.0);
-                ui.label(RichText::new("VMS Lite").font(semi(18.0)).color(p.text));
+                ui.label(RichText::new(tr("VMS Lite")).font(semi(18.0)).color(p.text));
                 ui.add_space(22.0);
                 let tabs = [
-                    (Tab::Live, "Ao vivo"),
-                    (Tab::Playback, "Reprodução"),
-                    (Tab::Devices, "Dispositivos"),
-                    (Tab::Events, "Eventos"),
-                    (Tab::Settings, "Configurações"),
+                    (Tab::Live, tr("Ao vivo")),
+                    (Tab::Playback, tr("Reprodução")),
+                    (Tab::Devices, tr("Dispositivos")),
+                    (Tab::Events, tr("Eventos")),
+                    (Tab::Settings, tr("Configurações")),
                 ];
                 for (t, label) in tabs {
                     let sel = app.tab == t;
@@ -87,7 +88,7 @@ pub fn top_bar(app: &mut App, ctx: &egui::Context) {
                     ui.add_space(10.0);
                     let rec = app.recorders.len();
                     if rec > 0 {
-                        pill(ui, &format!("● {rec} gravando"), p.bad);
+                        pill(ui, &trf("● {} gravando", &[&rec]), p.bad);
                     }
                     let live = app
                         .streams
@@ -96,12 +97,12 @@ pub fn top_bar(app: &mut App, ctx: &egui::Context) {
                         .count();
                     let fps: f32 = app.streams.values().map(|s| s.handle.shared.inner.lock().map(|i| i.fps).unwrap_or(0.0)).sum();
                     let cpu = app.total_cpu();
-                    let r = pill(ui, &format!("{live} ao vivo · {fps:.0} qps · CPU {cpu:.0}%"), if live > 0 { p.ok } else { p.dim })
-                        .on_hover_text("Desempenho: CPU e memória por câmera");
+                    let r = pill(ui, &trf("{} ao vivo · {} qps · CPU {}%", &[&live, &format!("{fps:.0}"), &format!("{cpu:.0}")]), if live > 0 { p.ok } else { p.dim })
+                        .on_hover_text(tr("Desempenho: CPU e memória por câmera"));
                     if r.clicked() {
                         app.show_perf = !app.show_perf;
                     }
-                    if ui.add(egui::Button::new(RichText::new("?").font(semi(14.0))).frame(false)).on_hover_text("Atalhos e dicas (F1)").clicked() {
+                    if ui.add(egui::Button::new(RichText::new("?").font(semi(14.0))).frame(false)).on_hover_text(tr("Atalhos e dicas (F1)")).clicked() {
                         app.show_help = !app.show_help;
                     }
                 });
@@ -247,14 +248,14 @@ pub fn page(app: &mut App, ctx: &egui::Context) {
 fn device_tree(app: &mut App, ui: &mut Ui) {
     let p = app.pal;
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Câmeras").font(semi(16.0)));
+        ui.label(RichText::new(tr("Câmeras")).font(semi(16.0)));
         ui.label(RichText::new(app.cfg.all_channels().len().to_string()).color(p.dim));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.add(egui::Button::new(RichText::new("«").size(16.0)).frame(false)).on_hover_text("Ocultar lista de câmeras (F2)").clicked() {
+            if ui.add(egui::Button::new(RichText::new("«").size(16.0)).frame(false)).on_hover_text(tr("Ocultar lista de câmeras (F2)")).clicked() {
                 app.cfg.show_tree = false;
                 app.mark_dirty();
             }
-            if ui.add(egui::Button::new(RichText::new("+  Adicionar").size(13.0))).on_hover_text("Adicionar câmera ou gravador").clicked() {
+            if ui.add(egui::Button::new(RichText::new(tr("+  Adicionar")).size(13.0))).on_hover_text(tr("Adicionar câmera ou gravador")).clicked() {
                 app.tab = Tab::Devices;
                 app.form = Some(crate::config::Device { id: 0, ..Default::default() });
                 app.form_is_new = true;
@@ -263,7 +264,7 @@ fn device_tree(app: &mut App, ui: &mut Ui) {
         });
     });
     ui.add_space(4.0);
-    ui.add(egui::TextEdit::singleline(&mut app.search).hint_text("🔍  Buscar câmera…").desired_width(f32::INFINITY));
+    ui.add(egui::TextEdit::singleline(&mut app.search).hint_text(tr("🔍  Buscar câmera…")).desired_width(f32::INFINITY));
     ui.add_space(6.0);
     let q = app.search.to_lowercase();
     let devices = app.cfg.devices.clone();
@@ -276,7 +277,7 @@ fn device_tree(app: &mut App, ui: &mut Ui) {
         }
         for g in groups {
             ui.add_space(4.0);
-            section_title(ui, &p, if g.is_empty() { "Sem grupo" } else { &g });
+            section_title(ui, &p, if g.is_empty() { tr("Sem grupo") } else { &g });
             ui.add_space(2.0);
             for d in devices.iter().filter(|d| d.group == g) {
                 let chans: Vec<u8> = (1..=d.channels.max(1))
@@ -320,7 +321,7 @@ fn device_tree(app: &mut App, ui: &mut Ui) {
                 painter.text(pos2(rect.left() + 46.0, rect.center().y), Align2::LEFT_CENTER, &d.name, semi(14.0), p.text);
                 painter.circle_filled(pos2(rect.right() - 10.0, rect.center().y), 4.0, status_color(&p, dev_status.as_ref()));
                 if d.kind == DeviceKind::Demo {
-                    painter.text(pos2(rect.right() - 22.0, rect.center().y), Align2::RIGHT_CENTER, "demo", FontId::proportional(11.0), p.dim);
+                    painter.text(pos2(rect.right() - 22.0, rect.center().y), Align2::RIGHT_CENTER, tr("demo"), FontId::proportional(11.0), p.dim);
                 }
                 if resp.clicked() {
                     if collapsed {
@@ -333,18 +334,18 @@ fn device_tree(app: &mut App, ui: &mut Ui) {
                     app.open_device_in_grid(d.id);
                 }
                 resp.context_menu(|ui| {
-                    if ui.button("▦  Abrir todos no mosaico").clicked() {
+                    if ui.button(tr("▦  Abrir todos no mosaico")).clicked() {
                         app.open_device_in_grid(d.id);
                         ui.close_menu();
                     }
-                    if ui.button("✏  Editar").clicked() {
+                    if ui.button(tr("✏  Editar")).clicked() {
                         app.form = Some(d.clone());
                         app.form_is_new = false;
                         app.form_test = None;
                         app.tab = Tab::Devices;
                         ui.close_menu();
                     }
-                    if ui.button("🗑  Remover").clicked() {
+                    if ui.button(tr("🗑  Remover")).clicked() {
                         app.tab = Tab::Devices;
                         app.confirm_delete = Some(d.id);
                         ui.close_menu();
@@ -355,15 +356,15 @@ fn device_tree(app: &mut App, ui: &mut Ui) {
                 }
                 for (ch, st) in chans.iter().zip(sts) {
                     let c = ChannelRef { device: d.id, ch: *ch };
-                    channel_row(app, ui, c, if d.channels > 1 { format!("Canal {ch}") } else { "Vídeo principal".into() }, st);
+                    channel_row(app, ui, c, if d.channels > 1 { trf("Canal {}", &[&ch]) } else { tr("Vídeo principal").into() }, st);
                 }
             }
         }
         if devices.is_empty() {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("Nenhuma câmera ainda").color(p.dim));
-                if ui.button("Adicionar a primeira").clicked() {
+                ui.label(RichText::new(tr("Nenhuma câmera ainda")).color(p.dim));
+                if ui.button(tr("Adicionar a primeira")).clicked() {
                     app.tab = Tab::Devices;
                     app.form = Some(crate::config::Device { id: 0, ..Default::default() });
                     app.form_is_new = true;
@@ -403,7 +404,7 @@ fn channel_row(app: &mut App, ui: &mut Ui, c: ChannelRef, label: String, st: Opt
     painter.circle_filled(pos2(rect.left() + 32.0, rect.center().y), 3.5, status_color(&p, st.as_ref()));
     painter.text(pos2(rect.left() + 44.0, rect.center().y), Align2::LEFT_CENTER, &label, FontId::proportional(13.5), if on_grid { p.text } else { p.dim.gamma_multiply(1.3) });
     if app.is_recording(c) {
-        painter.text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, "● REC", FontId::proportional(11.0), p.bad);
+        painter.text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, tr("● REC"), FontId::proportional(11.0), p.bad);
     }
     if resp.drag_started() {
         egui::DragAndDrop::set_payload(ui.ctx(), c);
@@ -411,22 +412,22 @@ fn channel_row(app: &mut App, ui: &mut Ui, c: ChannelRef, label: String, st: Opt
     if resp.double_clicked() {
         app.place_cam(c);
     }
-    let resp = resp.on_hover_text("Arraste para o mosaico ou dê dois cliques");
+    let resp = resp.on_hover_text(tr("Arraste para o mosaico ou dê dois cliques"));
     resp.context_menu(|ui| {
-        if ui.button("▶  Exibir na posição selecionada").clicked() {
+        if ui.button(tr("▶  Exibir na posição selecionada")).clicked() {
             app.place_cam(c);
             ui.close_menu();
         }
-        if ui.button("📷  Tirar foto").clicked() {
+        if ui.button(tr("📷  Tirar foto")).clicked() {
             app.snapshot(c);
             ui.close_menu();
         }
         let rec = app.manual_rec.contains(&c);
-        if ui.button(if rec { "⏹  Parar gravação" } else { "⏺  Gravar" }).clicked() {
+        if ui.button(if rec { tr("⏹  Parar gravação") } else { tr("⏺  Gravar") }).clicked() {
             app.toggle_record(c);
             ui.close_menu();
         }
-        if ui.button("🎞  Ver gravações").clicked() {
+        if ui.button(tr("🎞  Ver gravações")).clicked() {
             app.player.cam = Some(c);
             app.player.scanned = None;
             app.stop_player();
@@ -468,7 +469,7 @@ fn view_tabs(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         if !app.cfg.show_tree {
-            if tool_btn(ui, &p, "☰  Câmeras", false, p.accent).on_hover_text("Mostrar lista de câmeras (F2)").clicked() {
+            if tool_btn(ui, &p, tr("☰  Câmeras"), false, p.accent).on_hover_text(tr("Mostrar lista de câmeras (F2)")).clicked() {
                 app.cfg.show_tree = true;
                 app.mark_dirty();
             }
@@ -492,16 +493,16 @@ fn view_tabs(app: &mut App, ui: &mut Ui) {
             if resp.clicked() && !sel {
                 switch = Some(k);
             }
-            let tip = if k < 9 { format!("Ctrl+{} · clique direito para renomear", k + 1) } else { "Clique direito para renomear".into() };
+            let tip = if k < 9 { trf("Ctrl+{} · clique direito para renomear", &[&(k + 1)]) } else { tr("Clique direito para renomear").into() };
             let resp = resp.on_hover_text(tip);
             resp.context_menu(|ui| {
-                ui.label(RichText::new("Nome").small().color(p.dim));
+                ui.label(RichText::new(tr("Nome")).small().color(p.dim));
                 if ui.text_edit_singleline(&mut app.cfg.views[k].name).changed() {
                     app.mark_dirty();
                 }
                 ui.separator();
                 let open = app.cfg.popouts.contains(&k);
-                if ui.button(if open { "🗗  Fechar a janela separada" } else { "🗗  Abrir em nova janela" }).on_hover_text("Para usar em outro monitor").clicked() {
+                if ui.button(if open { tr("🗗  Fechar a janela separada") } else { tr("🗗  Abrir em nova janela") }).on_hover_text(tr("Para usar em outro monitor")).clicked() {
                     if open {
                         app.cfg.popouts.retain(|x| *x != k);
                     } else {
@@ -510,13 +511,13 @@ fn view_tabs(app: &mut App, ui: &mut Ui) {
                     app.mark_dirty();
                     ui.close_menu();
                 }
-                if ui.add_enabled(n > 1, egui::Button::new("🗑  Remover visualização")).clicked() {
+                if ui.add_enabled(n > 1, egui::Button::new(tr("🗑  Remover visualização"))).clicked() {
                     remove = Some(k);
                     ui.close_menu();
                 }
             });
         }
-        if ui.add(egui::Button::new(RichText::new("+").size(15.0)).min_size(vec2(28.0, 28.0))).on_hover_text("Nova visualização").clicked() {
+        if ui.add(egui::Button::new(RichText::new("+").size(15.0)).min_size(vec2(28.0, 28.0))).on_hover_text(tr("Nova visualização")).clicked() {
             add = true;
         }
     });
@@ -555,7 +556,7 @@ fn layout_icon(ui: &mut Ui, p: &Pal, n: usize, sel: bool) -> egui::Response {
 }
 
 fn tool_btn(ui: &mut Ui, p: &Pal, label: &str, active: bool, active_col: Color32) -> egui::Response {
-    let b = egui::Button::new(RichText::new(label).size(13.5).color(if active { Color32::WHITE } else { p.text }))
+    let b = egui::Button::new(RichText::new(tr(label)).size(13.5).color(if active { Color32::WHITE } else { p.text }))
         .fill(if active { active_col } else { p.panel2 })
         .min_size(vec2(0.0, 30.0));
     ui.add(b)
@@ -573,8 +574,8 @@ fn toolbar(app: &mut App, ui: &mut Ui) {
         ui.add_space(8.0);
         ui.separator();
         ui.spacing_mut().item_spacing.x = 6.0;
-        if tool_btn(ui, &p, "⟳  Ronda", app.tour, p.accent)
-            .on_hover_text(format!("Alterna as câmeras a cada {} s", app.cfg.tour_seconds))
+        if tool_btn(ui, &p, tr("⟳  Ronda"), app.tour, p.accent)
+            .on_hover_text(trf("Alterna as câmeras a cada {} s", &[&app.cfg.tour_seconds]))
             .clicked()
         {
             app.tour = !app.tour;
@@ -582,7 +583,7 @@ fn toolbar(app: &mut App, ui: &mut Ui) {
             app.maximized = None;
             app.zoom.clear();
         }
-        if tool_btn(ui, &p, "✖  Limpar", false, p.accent).on_hover_text("Fechar todas as telas").clicked() {
+        if tool_btn(ui, &p, tr("✖  Limpar"), false, p.accent).on_hover_text(tr("Fechar todas as telas")).clicked() {
             app.tour = false;
             for t in app.cfg.tiles.iter_mut() {
                 *t = None;
@@ -591,29 +592,44 @@ fn toolbar(app: &mut App, ui: &mut Ui) {
             app.zoom.clear();
             app.mark_dirty();
         }
+        // sem espaço para os textos (janela estreita, idiomas com palavras
+        // longas), os botões da câmera mostram só o ícone
+        let sel_cam = app.tile_cam(app.selected);
+        let labels = [tr("⏺  Gravar"), tr("📷  Foto"), tr("🔊  Som"), tr("PTZ ▸")];
+        let need: f32 = ui.fonts(|f| {
+            labels.iter().map(|l| f.layout_no_wrap(l.to_string(), FontId::proportional(13.5), Color32::WHITE).size().x + 30.0).sum::<f32>()
+        }) + 70.0;
+        let compact = sel_cam.is_some() && ui.available_width() < need;
+        let short = |s: &str| -> String {
+            if compact {
+                s.split("  ").next().unwrap_or(s).to_string()
+            } else {
+                s.to_string()
+            }
+        };
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if tool_btn(ui, &p, "⛶", app.immersive, p.accent).on_hover_text("Tela cheia · F11 (Esc para sair)").clicked() {
+            if tool_btn(ui, &p, "⛶", app.immersive, p.accent).on_hover_text(tr("Tela cheia · F11 (Esc para sair)")).clicked() {
                 app.immersive = !app.immersive;
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(app.immersive));
             }
-            let lbl = if app.cfg.show_ptz_panel { "PTZ ▸" } else { "◂ PTZ" };
+            let lbl = if app.cfg.show_ptz_panel { tr("PTZ ▸") } else { tr("◂ PTZ") };
             if tool_btn(ui, &p, lbl, false, p.accent).clicked() {
                 app.cfg.show_ptz_panel = !app.cfg.show_ptz_panel;
                 app.mark_dirty();
             }
-            let sel_cam = app.tile_cam(app.selected);
             if let Some(c) = sel_cam {
                 ui.separator();
                 let rec = app.manual_rec.contains(&c) || app.is_recording(c);
-                if tool_btn(ui, &p, if rec { "⏹  Parar" } else { "⏺  Gravar" }, rec, p.bad).clicked() {
+                let lrec = if rec { tr("⏹  Parar") } else { tr("⏺  Gravar") };
+                if tool_btn(ui, &p, &short(lrec), rec, p.bad).on_hover_text(lrec).clicked() {
                     app.toggle_record(c);
                 }
-                if tool_btn(ui, &p, "📷  Foto", false, p.accent).clicked() {
+                if tool_btn(ui, &p, &short(tr("📷  Foto")), false, p.accent).on_hover_text(tr("📷  Foto")).clicked() {
                     app.snapshot(c);
                 }
                 let on = app.audio_want == Some(c);
-                if tool_btn(ui, &p, if on { "🔊  Som" } else { "🔇  Som" }, on, p.accent)
-                    .on_hover_text("Ouvir o som do ambiente desta câmera · M")
+                if tool_btn(ui, &p, &short(if on { tr("🔊  Som") } else { tr("🔇  Som") }), on, p.accent)
+                    .on_hover_text(tr("Ouvir o som do ambiente desta câmera · M"))
                     .clicked()
                 {
                     app.toggle_audio(c);
@@ -844,7 +860,7 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
                 Status::Connecting if !v.has_frame => {
                     let sp = Rect::from_center_size(rect.center() - vec2(0.0, 10.0), vec2(26.0, 26.0));
                     egui::Spinner::new().size(26.0).color(p.accent).paint_at(ui, sp);
-                    painter.text(rect.center() + vec2(0.0, 20.0), Align2::CENTER_CENTER, "Conectando…", FontId::proportional(13.0), p.dim);
+                    painter.text(rect.center() + vec2(0.0, 20.0), Align2::CENTER_CENTER, tr("Conectando…"), FontId::proportional(13.0), p.dim);
                 }
                 Status::Error(e) => {
                     painter.rect_filled(rect, 6.0, Color32::from_black_alpha(if v.has_frame { 150 } else { 0 }));
@@ -852,7 +868,7 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
                     let g = painter.layout(e.clone(), FontId::proportional(13.0), Color32::from_gray(220), rect.width() - 30.0);
                     let w = g.size().x;
                     painter.galley(pos2(rect.center().x - w / 2.0, rect.center().y + 2.0), g, Color32::from_gray(220));
-                    painter.text(rect.center() + vec2(0.0, 40.0), Align2::CENTER_CENTER, "nova tentativa automática", FontId::proportional(11.5), Color32::from_gray(140));
+                    painter.text(rect.center() + vec2(0.0, 40.0), Align2::CENTER_CENTER, tr("nova tentativa automática"), FontId::proportional(11.5), Color32::from_gray(140));
                 }
                 _ => {}
             }
@@ -872,7 +888,7 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
                 if blink {
                     painter.circle_filled(pos2(r.left() + 10.0, r.center().y), 3.5, Color32::WHITE);
                 }
-                painter.text(pos2(r.left() + 18.0, r.center().y), Align2::LEFT_CENTER, "REC", FontId::proportional(11.5), Color32::WHITE);
+                painter.text(pos2(r.left() + 18.0, r.center().y), Align2::LEFT_CENTER, tr("REC"), FontId::proportional(11.5), Color32::WHITE);
                 x = r.left() - 6.0;
                 ctx.request_repaint_after(Duration::from_millis(300));
             }
@@ -887,8 +903,8 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
                 let ts = Local::now().format("%d/%m/%Y %H:%M:%S").to_string();
                 shadow_text(&painter, rect.left_bottom() + vec2(10.0, -10.0), Align2::LEFT_BOTTOM, &ts, FontId::monospace(12.0), Color32::from_gray(235));
                 let q = res_label(v.res[1]);
-                let stream = if main { "principal" } else { "leve" };
-                let info = format!("{q} · {stream} · {:.0} qps", v.fps);
+                let stream = if main { tr("principal") } else { tr("leve") };
+                let info = format!("{q} · {stream} · {:.0} {}", v.fps, tr("qps"));
                 shadow_text(&painter, rect.right_bottom() + vec2(-10.0, -10.0), Align2::RIGHT_BOTTOM, &info, FontId::proportional(11.5), Color32::from_gray(210));
             }
             // som: sempre visível quando ligado, ao passar o mouse quando desligado
@@ -899,11 +915,11 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
                 let r = Rect::from_min_max(pos2(x - 30.0, rect.top() + 8.0), pos2(x, rect.top() + 28.0));
                 let br = ui.interact(r, Id::new(("tile_audio", i)), Sense::click());
                 let (fill, label) = match &a_st {
-                    Some(AudioStatus::Playing) => (p.accent.gamma_multiply(0.9), "Som ligado · clique para silenciar (M)".to_string()),
-                    Some(AudioStatus::Connecting) => (p.accent.gamma_multiply(0.5), "Conectando o som…".to_string()),
-                    Some(AudioStatus::NoAudio) => (Color32::from_black_alpha(150), "Esta câmera não está enviando som".to_string()),
+                    Some(AudioStatus::Playing) => (p.accent.gamma_multiply(0.9), tr("Som ligado · clique para silenciar (M)").to_string()),
+                    Some(AudioStatus::Connecting) => (p.accent.gamma_multiply(0.5), tr("Conectando o som…").to_string()),
+                    Some(AudioStatus::NoAudio) => (Color32::from_black_alpha(150), tr("Esta câmera não está enviando som").to_string()),
                     Some(AudioStatus::Error(e)) => (p.bad.gamma_multiply(0.8), format!("Som: {e}")),
-                    None => (Color32::from_black_alpha(if br.hovered() { 200 } else { 140 }), "Ouvir o som do ambiente (M)".to_string()),
+                    None => (Color32::from_black_alpha(if br.hovered() { 200 } else { 140 }), tr("Ouvir o som do ambiente (M)").to_string()),
                 };
                 painter.rect_filled(r, 6.0, fill);
                 let on = matches!(a_st, Some(AudioStatus::Playing) | Some(AudioStatus::Connecting));
@@ -924,7 +940,7 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
             painter.circle_stroke(c - vec2(0.0, 12.0), 16.0, Stroke::new(1.5, col));
             painter.text(c - vec2(0.0, 12.0), Align2::CENTER_CENTER, "+", FontId::proportional(20.0), col);
             if rect.width() > 200.0 {
-                painter.text(c + vec2(0.0, 20.0), Align2::CENTER_CENTER, "Arraste uma câmera para cá", FontId::proportional(12.5), Color32::from_gray(120));
+                painter.text(c + vec2(0.0, 20.0), Align2::CENTER_CENTER, tr("Arraste uma câmera para cá"), FontId::proportional(12.5), Color32::from_gray(120));
             }
         }
     }
@@ -995,21 +1011,21 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
     resp.context_menu(|ui| {
         app.selected = i;
         if let Some(c) = cam {
-            if ui.button("📷  Tirar foto").clicked() {
+            if ui.button(tr("📷  Tirar foto")).clicked() {
                 app.snapshot(c);
                 ui.close_menu();
             }
             let rec = app.manual_rec.contains(&c);
-            if ui.button(if rec { "⏹  Parar gravação" } else { "⏺  Gravar" }).clicked() {
+            if ui.button(if rec { tr("⏹  Parar gravação") } else { tr("⏺  Gravar") }).clicked() {
                 app.toggle_record(c);
                 ui.close_menu();
             }
-            if ui.button(if app.maximized.is_some() { "▦  Voltar ao mosaico" } else { "⛶  Ampliar" }).clicked() {
+            if ui.button(if app.maximized.is_some() { tr("▦  Voltar ao mosaico") } else { tr("⛶  Ampliar") }).clicked() {
                 app.maximized = if app.maximized.is_some() { None } else { Some(i) };
                 ui.close_menu();
             }
             ui.separator();
-            ui.label(RichText::new("Zoom digital  (roda do mouse · arraste · clique do meio redefine)").small().color(app.pal.dim));
+            ui.label(RichText::new(tr("Zoom digital  (roda do mouse · arraste · clique do meio redefine)")).small().color(app.pal.dim));
             ui.horizontal(|ui| {
                 for z in [2.0f32, 4.0] {
                     if ui.button(format!("{z:.0}×")).clicked() {
@@ -1018,16 +1034,16 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
                         ui.close_menu();
                     }
                 }
-                if ui.add_enabled(app.tile_zoom(i, Some(c)).is_some(), egui::Button::new("Redefinir")).clicked() {
+                if ui.add_enabled(app.tile_zoom(i, Some(c)).is_some(), egui::Button::new(tr("Redefinir"))).clicked() {
                     app.zoom.remove(&i);
                     ui.close_menu();
                 }
             });
             ui.separator();
-            ui.menu_button("⚙  Ajustes da câmera", |ui| camera_menu(app, ui, c));
-            ui.menu_button("◐  Qualidade nesta tela", |ui| {
-                ui.label(RichText::new("Só nesta posição do mosaico, até fechar o app").small().color(app.pal.dim));
-                for (v, l) in [(0u8, "Padrão da câmera"), (1, "Alta (fluxo principal)"), (2, "Leve (fluxo secundário)")] {
+            ui.menu_button(tr("⚙  Ajustes da câmera"), |ui| camera_menu(app, ui, c));
+            ui.menu_button(tr("◐  Qualidade nesta tela"), |ui| {
+                ui.label(RichText::new(tr("Só nesta posição do mosaico, até fechar o app")).small().color(app.pal.dim));
+                for (v, l) in [(0u8, tr("Padrão da câmera")), (1, tr("Alta (fluxo principal)")), (2, tr("Leve (fluxo secundário)"))] {
                     if ui.radio(app.tile_quality[i] == v, l).clicked() {
                         app.tile_quality[i] = v;
                         ui.close_menu();
@@ -1035,13 +1051,13 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
                 }
             });
             ui.separator();
-            if ui.button("🎞  Ver gravações").clicked() {
+            if ui.button(tr("🎞  Ver gravações")).clicked() {
                 app.player.cam = Some(c);
                 app.player.scanned = None;
                 app.tab = Tab::Playback;
                 ui.close_menu();
             }
-            if ui.button("✖  Fechar esta tela").clicked() {
+            if ui.button(tr("✖  Fechar esta tela")).clicked() {
                 app.tour = false;
                 app.cfg.tiles[i] = None;
                 app.maximized = None;
@@ -1049,8 +1065,8 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
                 ui.close_menu();
             }
         } else {
-            ui.label("Posição vazia");
-            ui.label(RichText::new("Arraste uma câmera da lista").small());
+            ui.label(tr("Posição vazia"));
+            ui.label(RichText::new(tr("Arraste uma câmera da lista")).small());
         }
     });
 }
@@ -1066,27 +1082,27 @@ pub fn camera_menu(app: &mut App, ui: &mut Ui, c: ChannelRef) {
     let Some(ch) = app.cfg.chan_mut(c) else { return };
     let mut changed = false;
     ui.set_min_width(240.0);
-    ui.label(RichText::new("Nome").small().color(p.dim));
+    ui.label(RichText::new(tr("Nome")).small().color(p.dim));
     changed |= ui
         .add(egui::TextEdit::singleline(&mut ch.name).hint_text(auto_name.unwrap_or_default()).desired_width(230.0))
         .changed();
     ui.add_space(4.0);
-    ui.label(RichText::new("Imagem").small().color(p.dim));
+    ui.label(RichText::new(tr("Imagem")).small().color(p.dim));
     ui.horizontal(|ui| {
-        if ui.button("⟲ Girar").on_hover_text("90° anti-horário").clicked() {
+        if ui.button(tr("⟲ Girar")).on_hover_text(tr("90° anti-horário")).clicked() {
             ch.rotate = (ch.rotate + 3) % 4;
             changed = true;
         }
-        if ui.button("⟳ Girar").on_hover_text("90° horário").clicked() {
+        if ui.button(tr("⟳ Girar")).on_hover_text(tr("90° horário")).clicked() {
             ch.rotate = (ch.rotate + 1) % 4;
             changed = true;
         }
         ui.label(RichText::new(format!("{}°", ch.rotate as u32 * 90)).color(p.dim));
     });
-    changed |= ui.checkbox(&mut ch.mirror, "Espelhar (inverter esquerda/direita)").changed();
+    changed |= ui.checkbox(&mut ch.mirror, tr("Espelhar (inverter esquerda/direita)")).changed();
     ui.add_space(4.0);
-    ui.label(RichText::new("Qualidade padrão").small().color(p.dim));
-    for (v, l) in [(0u8, "Automática"), (1, "Sempre alta (principal)"), (2, "Sempre leve (secundário)")] {
+    ui.label(RichText::new(tr("Qualidade padrão")).small().color(p.dim));
+    for (v, l) in [(0u8, tr("Automática")), (1, tr("Sempre alta (principal)")), (2, tr("Sempre leve (secundário)"))] {
         changed |= ui.radio_value(&mut ch.quality, v, l).changed();
     }
     if changed {
@@ -1099,29 +1115,29 @@ pub fn camera_menu(app: &mut App, ui: &mut Ui, c: ChannelRef) {
 fn sound_section(app: &mut App, ui: &mut Ui, c: ChannelRef) {
     let p = app.pal;
     ui.add_space(12.0);
-    section_title(ui, &p, "Som do ambiente");
+    section_title(ui, &p, tr("Som do ambiente"));
     ui.add_space(2.0);
     let st = app.audio_status(c);
     let on = st.is_some();
     ui.horizontal(|ui| {
-        let b = egui::Button::new(RichText::new(if on { "🔊  Som ligado" } else { "🔇  Ouvir" }).color(if on { Color32::WHITE } else { p.text }))
+        let b = egui::Button::new(RichText::new(if on { tr("🔊  Som ligado") } else { tr("🔇  Ouvir") }).color(if on { Color32::WHITE } else { p.text }))
             .fill(if on { p.accent } else { p.panel2 })
             .min_size(vec2(130.0, 30.0));
-        if ui.add(b).on_hover_text("Atalho: M").clicked() {
+        if ui.add(b).on_hover_text(tr("Atalho: M")).clicked() {
             app.toggle_audio(c);
         }
         let (txt, col) = match &st {
-            Some(AudioStatus::Playing) => ("tocando", p.ok),
-            Some(AudioStatus::Connecting) => ("conectando…", p.warn),
-            Some(AudioStatus::NoAudio) => ("sem áudio", p.dim),
-            Some(AudioStatus::Error(_)) => ("falhou", p.bad),
+            Some(AudioStatus::Playing) => (tr("tocando"), p.ok),
+            Some(AudioStatus::Connecting) => (tr("conectando…"), p.warn),
+            Some(AudioStatus::NoAudio) => (tr("sem áudio"), p.dim),
+            Some(AudioStatus::Error(_)) => (tr("falhou"), p.bad),
             None => ("", p.dim),
         };
         ui.label(RichText::new(txt).color(col).size(12.5));
     });
     if let Some(AudioStatus::NoAudio) = &st {
         ui.label(
-            RichText::new("A câmera não enviou som. Verifique se o microfone/áudio está ativado no app da câmera (iCSee: Configurações → Áudio).")
+            RichText::new(tr("A câmera não enviou som. Verifique se o microfone/áudio está ativado no app da câmera (iCSee: Configurações → Áudio)."))
                 .size(11.5)
                 .color(p.dim),
         );
@@ -1134,7 +1150,7 @@ fn sound_section(app: &mut App, ui: &mut Ui, c: ChannelRef) {
         ui.add(egui::ProgressBar::new(lvl).desired_height(6.0).fill(if lvl > 0.85 { p.warn } else { p.ok }));
     }
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Volume").color(p.dim));
+        ui.label(RichText::new(tr("Volume")).color(p.dim));
         ui.spacing_mut().slider_width = 120.0;
         let mut v = app.cfg.audio_volume * 100.0;
         if ui.add(egui::Slider::new(&mut v, 0.0..=150.0).suffix("%").integer()).changed() {
@@ -1187,7 +1203,7 @@ fn ptz_pad(app: &mut App, ui: &mut Ui, c: Option<ChannelRef>) {
     }
     painter.circle_filled(center, r_in, p.panel);
     painter.circle_stroke(center, r_in, Stroke::new(1.0, p.border));
-    painter.text(center, Align2::CENTER_CENTER, "PTZ", semi(12.0), p.dim);
+    painter.text(center, Align2::CENTER_CENTER, tr("PTZ"), semi(12.0), p.dim);
 
     let want = if pressed { hover_dir.map(|k| dirs[k]) } else { None };
     let Some(c) = c else { return };
@@ -1207,7 +1223,7 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
     let p = app.pal;
     let c = app.tile_cam(app.selected);
     egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-        section_title(ui, &p, "Câmera selecionada");
+        section_title(ui, &p, tr("Câmera selecionada"));
         ui.add_space(2.0);
         match c {
             Some(c) => {
@@ -1218,33 +1234,33 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
                 });
                 if let Some((st, fps, w, h, ml)) = info {
                     let (txt, col) = match &st {
-                        Status::Live => ("Ao vivo".to_string(), p.ok),
-                        Status::Connecting => ("Conectando…".to_string(), p.warn),
+                        Status::Live => (tr("Ao vivo").to_string(), p.ok),
+                        Status::Connecting => (tr("Conectando…").to_string(), p.warn),
                         Status::Error(e) => (e.clone(), p.bad),
-                        Status::Ended => ("Encerrado".to_string(), p.dim),
+                        Status::Ended => (tr("Encerrado").to_string(), p.dim),
                     };
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
                         ui.painter().circle_filled(r.center(), 4.0, col);
                         ui.label(RichText::new(txt).color(col).size(13.0));
                     });
-                    ui.label(RichText::new(format!("{w}×{h} ({}) · {fps:.0} qps", res_label(h))).color(p.dim).size(12.5));
+                    ui.label(RichText::new(format!("{w}×{h} ({}) · {fps:.0} {}", res_label(h), tr("qps"))).color(p.dim).size(12.5));
                     let cpu = app.cam_stream_key(c).and_then(|k| app.streams.get(k)).map(|s| s.cpu.pct).unwrap_or(0.0);
-                    ui.label(RichText::new(format!("Decodificação: {cpu:.1}% da CPU")).color(p.dim).size(12.5));
+                    ui.label(RichText::new(trf("Decodificação: {}% da CPU", &[&format!("{cpu:.1}")])).color(p.dim).size(12.5));
                     if app.cfg.motion_enabled {
                         ui.add_space(4.0);
-                        ui.label(RichText::new("Movimento na cena").color(p.dim).size(12.0));
+                        ui.label(RichText::new(tr("Movimento na cena")).color(p.dim).size(12.0));
                         let bar = (ml * 12.0).clamp(0.0, 1.0);
                         ui.add(egui::ProgressBar::new(bar).desired_height(6.0).fill(if bar > 0.15 { p.warn } else { p.accent }));
                     }
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new("📷 Foto").min_size(vec2(105.0, 30.0))).clicked() {
+                    if ui.add(egui::Button::new(tr("📷 Foto")).min_size(vec2(105.0, 30.0))).clicked() {
                         app.snapshot(c);
                     }
                     let rec = app.manual_rec.contains(&c) || app.is_recording(c);
-                    let b = egui::Button::new(RichText::new(if rec { "⏹ Parar" } else { "⏺ Gravar" }).color(if rec { Color32::WHITE } else { p.text }))
+                    let b = egui::Button::new(RichText::new(if rec { tr("⏹ Parar") } else { tr("⏺ Gravar") }).color(if rec { Color32::WHITE } else { p.text }))
                         .fill(if rec { p.bad } else { p.panel2 })
                         .min_size(vec2(105.0, 30.0));
                     if ui.add(b).clicked() {
@@ -1254,17 +1270,17 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
                 sound_section(app, ui, c);
             }
             None => {
-                ui.label(RichText::new("Clique em uma tela do mosaico").color(p.dim));
+                ui.label(RichText::new(tr("Clique em uma tela do mosaico")).color(p.dim));
             }
         }
 
         ui.add_space(14.0);
-        section_title(ui, &p, "Controle PTZ");
+        section_title(ui, &p, tr("Controle PTZ"));
         ui.add_space(4.0);
         ptz_pad(app, ui, c);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Zoom").color(p.dim));
+            ui.label(RichText::new(tr("Zoom")).color(p.dim));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 for (lbl, z) in [("+", 1.0f32), ("−", -1.0)] {
                     let r = ui.add(egui::Button::new(RichText::new(lbl).size(15.0)).min_size(vec2(44.0, 28.0)));
@@ -1284,20 +1300,20 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
             });
         });
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Velocidade").color(p.dim));
+            ui.label(RichText::new(tr("Velocidade")).color(p.dim));
             ui.spacing_mut().slider_width = 110.0;
             ui.add(egui::Slider::new(&mut app.ptz_speed, 0.1..=1.0).show_value(false));
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Posição").color(p.dim));
+            ui.label(RichText::new(tr("Posição")).color(p.dim));
             ui.add(egui::DragValue::new(&mut app.preset).range(1..=255).speed(0.1));
-            if ui.button("Ir").clicked() {
+            if ui.button(tr("Ir")).clicked() {
                 if let Some(c) = c {
                     app.ptz(c, PtzCmd::GotoPreset(app.preset));
                 }
             }
-            if ui.button("Salvar").on_hover_text("Salva a posição atual da câmera").clicked() {
+            if ui.button(tr("Salvar")).on_hover_text(tr("Salva a posição atual da câmera")).clicked() {
                 if let Some(c) = c {
                     app.ptz(c, PtzCmd::SetPreset(app.preset));
                 }
@@ -1305,7 +1321,7 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
         });
 
         ui.add_space(14.0);
-        section_title(ui, &p, "Últimos eventos");
+        section_title(ui, &p, tr("Últimos eventos"));
         ui.add_space(2.0);
         let mut goto_events = false;
         for e in app.events.iter().take(6) {
@@ -1316,7 +1332,7 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
                 ui.add(egui::Label::new(RichText::new(format!("{} — {}", e.source, e.text)).size(12.0)).truncate());
             });
         }
-        if ui.link("Ver todos").clicked() {
+        if ui.link(tr("Ver todos")).clicked() {
             goto_events = true;
         }
         if goto_events {

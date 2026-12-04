@@ -14,6 +14,7 @@ use crate::config::{ChannelRef, Config, Device, DeviceKind};
 use crate::onvif::{self, Found, PtzCmd, PtzJob};
 use crate::theme::Pal;
 use crate::video::{self, Handle, Recorder, Source, Spec, Status};
+use crate::i18n::tr;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -37,12 +38,12 @@ pub enum EvKind {
 impl EvKind {
     pub fn label(self) -> &'static str {
         match self {
-            EvKind::Motion => "Movimento",
-            EvKind::Connection => "Conexão",
-            EvKind::Record => "Gravação",
-            EvKind::Snapshot => "Foto",
+            EvKind::Motion => crate::i18n::tr("Movimento"),
+            EvKind::Connection => crate::i18n::tr("Conexão"),
+            EvKind::Record => crate::i18n::tr("Gravação"),
+            EvKind::Snapshot => crate::i18n::tr("Foto"),
             EvKind::Ptz => "PTZ",
-            EvKind::System => "Sistema",
+            EvKind::System => crate::i18n::tr("Sistema"),
         }
     }
     pub fn color(self, p: &Pal) -> Color32 {
@@ -252,16 +253,16 @@ pub fn layout_count(id: usize) -> usize {
 
 pub fn layout_name(id: usize) -> &'static str {
     match id {
-        1 => "1 tela",
-        2 => "2 telas lado a lado",
-        102 => "2 telas empilhadas (ideal p/ câmera dupla ou panorâmica)",
-        103 => "1 larga + 2 (câmera dupla em destaque)",
-        105 => "1 larga + 4 (câmera dupla em destaque)",
-        4 => "4 telas",
-        6 => "1 grande + 5",
-        8 => "1 grande + 7",
-        9 => "9 telas",
-        _ => "16 telas",
+        1 => crate::i18n::tr("1 tela"),
+        2 => crate::i18n::tr("2 telas lado a lado"),
+        102 => crate::i18n::tr("2 telas empilhadas (ideal p/ câmera dupla ou panorâmica)"),
+        103 => crate::i18n::tr("1 larga + 2 (câmera dupla em destaque)"),
+        105 => crate::i18n::tr("1 larga + 4 (câmera dupla em destaque)"),
+        4 => crate::i18n::tr("4 telas"),
+        6 => crate::i18n::tr("1 grande + 5"),
+        8 => crate::i18n::tr("1 grande + 7"),
+        9 => crate::i18n::tr("9 telas"),
+        _ => crate::i18n::tr("16 telas"),
     }
 }
 
@@ -318,7 +319,17 @@ fn i420_len_ok(buf: &[u8], w: usize, h: usize) -> bool {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, shot: Option<PathBuf>, minimized: bool) -> Self {
         crate::theme::install_fonts(&cc.egui_ctx);
-        let cfg = if shot.is_some() { Config::default() } else { Config::load() };
+        // no modo --screenshot o idioma vem de VMS_LITE_LANG (e vale para os
+        // nomes de exemplo da configuração padrão)
+        let shot_lang = shot.as_ref().and_then(|_| std::env::var("VMS_LITE_LANG").ok());
+        if let Some(l) = &shot_lang {
+            crate::i18n::set(l);
+        }
+        let mut cfg = if shot.is_some() { Config::default() } else { Config::load() };
+        if let Some(l) = shot_lang {
+            cfg.lang = l;
+        }
+        crate::i18n::set(&cfg.lang);
         let pal = Pal::new(cfg.dark, cfg.accent);
         pal.apply(&cc.egui_ctx);
         let (ptz_res_tx, ptz_rx) = std::sync::mpsc::channel();
@@ -428,12 +439,13 @@ impl App {
             };
         }
         if app.shot.is_none() {
-            app.tray = Some(crate::tray::Tray::new(&cc.egui_ctx, ("Abrir o VMS Lite", "Sair")));
+            crate::i18n::set(&app.cfg.lang);
+            app.tray = Some(crate::tray::Tray::new(&cc.egui_ctx, (tr("Abrir o VMS Lite"), tr("Sair"))));
             app.start_in_tray = minimized;
             // a configuração segue o que está de fato no registro do Windows
             app.cfg.autostart = crate::tray::autostart_enabled();
         }
-        app.log(EvKind::System, None, "VMS Lite iniciado");
+        app.log(EvKind::System, None, tr("VMS Lite iniciado"));
         app.unseen_events = 0;
         app
     }
@@ -505,7 +517,7 @@ impl App {
 
     pub fn add_view(&mut self) {
         let n = self.cfg.views.len() + 1;
-        self.cfg.views.push(crate::config::View { name: format!("Visualização {n}"), layout: 4, tiles: vec![None; 16] });
+        self.cfg.views.push(crate::config::View { name: crate::i18n::trf("Visualização {}", &[&n]), layout: 4, tiles: vec![None; 16] });
         self.switch_view(self.cfg.views.len() - 1);
     }
 
@@ -780,11 +792,11 @@ impl App {
             let st = inner.status.clone();
             if st != s.last_status {
                 match (&s.last_status, &st) {
-                    (Status::Connecting, Status::Live) => evs.push((EvKind::Connection, s.cam, "Conectada".into())),
-                    (Status::Error(_), Status::Live) => evs.push((EvKind::Connection, s.cam, "Reconectada".into())),
-                    (Status::Live, Status::Error(e)) => evs.push((EvKind::Connection, s.cam, format!("Conexão perdida: {e}"))),
+                    (Status::Connecting, Status::Live) => evs.push((EvKind::Connection, s.cam, tr("Conectada").into())),
+                    (Status::Error(_), Status::Live) => evs.push((EvKind::Connection, s.cam, tr("Reconectada").into())),
+                    (Status::Live, Status::Error(e)) => evs.push((EvKind::Connection, s.cam, crate::i18n::trf("Conexão perdida: {}", &[&e]))),
                     (Status::Connecting, Status::Error(e)) => {
-                        evs.push((EvKind::Connection, s.cam, format!("Falha ao conectar: {e}")))
+                        evs.push((EvKind::Connection, s.cam, crate::i18n::trf("Falha ao conectar: {}", &[&e])))
                     }
                     _ => {}
                 }
@@ -814,7 +826,7 @@ impl App {
             let fresh = self.motion_last.get(&c).map(|t| t.elapsed() > Duration::from_secs(20)).unwrap_or(true);
             if fresh {
                 self.motion_last.insert(c, Instant::now());
-                self.log(EvKind::Motion, Some(c), "Movimento detectado");
+                self.log(EvKind::Motion, Some(c), crate::i18n::tr("Movimento detectado"));
             }
             if self.cfg.motion_record {
                 if let Some(d) = self.cfg.device(c.device) {
@@ -836,7 +848,7 @@ impl App {
     pub fn toggle_record(&mut self, c: ChannelRef) {
         let Some(d) = self.cfg.device(c.device) else { return };
         if d.kind == DeviceKind::Demo {
-            self.toast("Gravação disponível só em câmeras reais");
+            self.toast(tr("Gravação disponível só em câmeras reais"));
             return;
         }
         if self.manual_rec.remove(&c) {
@@ -861,7 +873,7 @@ impl App {
             if let Some(r) = self.recorders.remove(&c) {
                 let secs = r.started.elapsed().as_secs();
                 drop(r);
-                self.log(EvKind::Record, Some(c), format!("Gravação encerrada ({} min {} s)", secs / 60, secs % 60));
+                self.log(EvKind::Record, Some(c), crate::i18n::trf("Gravação encerrada ({} min {} s)", &[&(secs / 60), &(secs % 60)]));
             }
         }
         for c in wanted {
@@ -870,7 +882,7 @@ impl App {
                 continue;
             }
             if self.recorders.remove(&c).is_some() {
-                self.log(EvKind::Record, Some(c), "Gravação interrompida — tentando de novo");
+                self.log(EvKind::Record, Some(c), crate::i18n::tr("Gravação interrompida — tentando de novo"));
                 self.rec_retry.insert(c, now + Duration::from_secs(5));
             }
             if self.rec_retry.get(&c).map(|t| *t > now).unwrap_or(false) {
@@ -882,12 +894,12 @@ impl App {
             match Recorder::start(&self.cfg.ffmpeg, &url, &dir, self.cfg.segment_minutes) {
                 Ok(r) => {
                     self.recorders.insert(c, r);
-                    let why = if self.manual_rec.contains(&c) { "Gravação iniciada" } else { "Gravação por movimento iniciada" };
+                    let why = if self.manual_rec.contains(&c) { crate::i18n::tr("Gravação iniciada") } else { crate::i18n::tr("Gravação por movimento iniciada") };
                     self.log(EvKind::Record, Some(c), why);
                 }
                 Err(e) => {
                     self.rec_retry.insert(c, now + Duration::from_secs(15));
-                    self.log(EvKind::Record, Some(c), format!("Não foi possível gravar: {e}"));
+                    self.log(EvKind::Record, Some(c), crate::i18n::trf("Não foi possível gravar: {}", &[&e]));
                 }
             }
         }
@@ -897,7 +909,7 @@ impl App {
 
     pub fn snapshot(&mut self, c: ChannelRef) {
         let Some(key) = self.cam_stream_key(c).cloned() else {
-            self.toast("Abra a câmera no mosaico para tirar uma foto");
+            self.toast(tr("Abra a câmera no mosaico para tirar uma foto"));
             return;
         };
         let Some(s) = self.streams.get(&key) else { return };
@@ -916,7 +928,7 @@ impl App {
         if i420_len_ok(&buf, w, h) {
             self.save_png(buf, w, h, (full, bt709, rotate, mirror), name);
         } else {
-            self.toast("Ainda sem imagem para salvar");
+            self.toast(tr("Ainda sem imagem para salvar"));
         }
     }
 
@@ -988,7 +1000,7 @@ impl App {
             tray.hide();
             if !self.tray_hint_shown {
                 self.tray_hint_shown = true;
-                self.log(EvKind::System, None, "Janela fechada: o VMS Lite continua na bandeja (clique no ícone para abrir; Sair no menu dele)");
+                self.log(EvKind::System, None, crate::i18n::tr("Janela fechada: o VMS Lite continua na bandeja (clique no ícone para abrir; Sair no menu dele)"));
             }
         }
     }
@@ -1040,7 +1052,7 @@ impl App {
             self.audio_want = None;
         } else {
             if self.cfg.device(c.device).map(|d| d.kind == DeviceKind::Demo).unwrap_or(false) {
-                self.toast("A câmera de demonstração não tem som");
+                self.toast(tr("A câmera de demonstração não tem som"));
                 return;
             }
             self.audio_want = Some(c);
@@ -1221,7 +1233,7 @@ impl App {
         }
         match target {
             Some((i, off)) => self.play_file(ctx, i, off),
-            None => self.toast("Nenhuma gravação neste horário"),
+            None => self.toast(tr("Nenhuma gravação neste horário")),
         }
     }
 
@@ -1289,19 +1301,19 @@ impl App {
                     self.discovering = false;
                     let n = v.len();
                     self.found = Some(v);
-                    self.log(EvKind::System, None, format!("Busca na rede: {n} câmera(s) ONVIF encontrada(s)"));
+                    self.log(EvKind::System, None, crate::i18n::trf("Busca na rede: {} câmera(s) ONVIF encontrada(s)", &[&n]));
                 }
                 Bg::Snapshot(r, name) => match r {
                     Ok(p) => {
                         let f = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                        self.toast(format!("Foto salva: {f}"));
-                        let ev = Event { time: Local::now(), kind: EvKind::Snapshot, cam: None, source: name, text: format!("Foto salva ({f})") };
+                        self.toast(crate::i18n::trf("Foto salva: {}", &[&f]));
+                        let ev = Event { time: Local::now(), kind: EvKind::Snapshot, cam: None, source: name, text: crate::i18n::trf("Foto salva ({})", &[&f]) };
                         self.events.push_front(ev);
                         if self.tab != Tab::Events {
                             self.unseen_events += 1;
                         }
                     }
-                    Err(e) => self.toast(format!("Erro ao salvar foto: {e}")),
+                    Err(e) => self.toast(crate::i18n::trf("Erro ao salvar foto: {}", &[&e])),
                 },
                 Bg::Duration(p, d) => {
                     self.probing.remove(&p);
@@ -1378,7 +1390,7 @@ impl App {
             self.stop_player();
             self.player.scanned = None;
         }
-        self.log(EvKind::System, None, format!("Dispositivo removido: {name}"));
+        self.log(EvKind::System, None, crate::i18n::trf("Dispositivo removido: {}", &[&name]));
         self.mark_dirty();
     }
 
@@ -1442,6 +1454,7 @@ impl eframe::App for App {
         }
 
         // atalhos
+        crate::i18n::set(&self.cfg.lang);
         self.tray_tick(ctx);
         let (f11, esc, f1) = ctx.input(|i| (i.key_pressed(egui::Key::F11), i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::F1)));
         if f1 {

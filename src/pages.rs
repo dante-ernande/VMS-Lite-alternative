@@ -9,6 +9,7 @@ use crate::app::{App, EvKind, Tab};
 use crate::config::{ChannelRef, Device, DeviceKind, MAX_HEIGHTS, RTSP_PRESETS};
 use crate::live::{card, section_title};
 use crate::theme::{semi, ACCENTS};
+use crate::i18n::{tr, trf};
 
 fn page_frame(app: &App) -> egui::Frame {
     egui::Frame::new().fill(app.pal.bg).inner_margin(Margin::same(20))
@@ -33,9 +34,9 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
         .resizable(false)
         .frame(egui::Frame::new().fill(p.panel).inner_margin(Margin::same(12)).stroke(Stroke::new(1.0, p.border)))
         .show(ctx, |ui| {
-            ui.label(RichText::new("Gravações").font(semi(16.0)));
+            ui.label(RichText::new(tr("Gravações")).font(semi(16.0)));
             ui.add_space(6.0);
-            section_title(ui, &p, "Câmera");
+            section_title(ui, &p, tr("Câmera"));
             let cams = app.cfg.all_channels();
             let cur_name = app.player.cam.map(|c| app.cfg.channel_name(c)).unwrap_or_else(|| "—".into());
             let mut chosen: Option<ChannelRef> = None;
@@ -52,7 +53,7 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
                 app.scan_recordings();
             }
             ui.add_space(8.0);
-            section_title(ui, &p, "Data");
+            section_title(ui, &p, tr("Data"));
             ui.horizontal(|ui| {
                 let mut changed = false;
                 if ui.button("◀").clicked() {
@@ -64,7 +65,7 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
                     app.player.date += CDur::days(1);
                     changed = true;
                 }
-                if ui.button("Hoje").clicked() {
+                if ui.button(tr("Hoje")).clicked() {
                     app.player.date = Local::now().date_naive();
                     changed = true;
                 }
@@ -74,13 +75,13 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
                 }
             });
             ui.add_space(8.0);
-            section_title(ui, &p, &format!("Arquivos ({})", app.player.files.len()));
+            section_title(ui, &p, &trf("Arquivos ({})", &[&app.player.files.len()]));
             let mut play: Option<usize> = None;
             egui::ScrollArea::vertical().auto_shrink([false; 2]).max_height(ui.available_height() - 44.0).show(ui, |ui| {
                 if app.player.files.is_empty() {
                     ui.add_space(10.0);
-                    ui.label(RichText::new("Nenhuma gravação nesta data.").color(p.dim));
-                    ui.label(RichText::new("Use ⏺ Gravar no Ao vivo ou ative a gravação por movimento em Configurações.").color(p.dim).size(12.0));
+                    ui.label(RichText::new(tr("Nenhuma gravação nesta data.")).color(p.dim));
+                    ui.label(RichText::new(tr("Use ⏺ Gravar no Ao vivo ou ative a gravação por movimento em Configurações.")).color(p.dim).size(12.0));
                 }
                 for (i, f) in app.player.files.iter().enumerate() {
                     let end = f.start + CDur::milliseconds((f.dur * 1000.0) as i64);
@@ -103,7 +104,7 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
                 app.play_file(ctx, i, 0.0);
             }
             ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                if ui.button("📁  Abrir pasta das gravações").clicked() {
+                if ui.button(tr("📁  Abrir pasta das gravações")).clicked() {
                     let dir = app.player.cam.map(|c| app.cfg.cam_dir(c)).unwrap_or(app.cfg.record_dir.clone());
                     app.open_folder(&dir);
                 }
@@ -117,7 +118,7 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
             // controles
             ui.horizontal(|ui| {
                 let playing = app.player.handle.is_some() && !app.player.paused;
-                let lbl = if playing { "⏸  Pausar" } else { "▶  Reproduzir" };
+                let lbl = if playing { tr("⏸  Pausar") } else { tr("▶  Reproduzir") };
                 let b = egui::Button::new(RichText::new(lbl).color(Color32::WHITE)).fill(p.accent).min_size(vec2(120.0, 30.0));
                 if ui.add(b).clicked() {
                     if playing {
@@ -131,7 +132,7 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
                         app.play_file(ctx, 0, 0.0);
                     }
                 }
-                if ui.add(egui::Button::new("⏹  Parar").min_size(vec2(0.0, 30.0))).clicked() {
+                if ui.add(egui::Button::new(tr("⏹  Parar")).min_size(vec2(0.0, 30.0))).clicked() {
                     app.stop_player();
                 }
                 if ui.add(egui::Button::new("⏪ 10 s").min_size(vec2(0.0, 30.0))).clicked() {
@@ -147,7 +148,7 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
                     }
                 }
                 ui.separator();
-                ui.label(RichText::new("Velocidade").color(p.dim));
+                ui.label(RichText::new(tr("Velocidade")).color(p.dim));
                 for s in [0.5f32, 1.0, 2.0, 4.0, 8.0] {
                     let sel = (app.player.speed - s).abs() < 0.01;
                     if ui.selectable_label(sel, format!("{s}×")).clicked() && !sel {
@@ -162,8 +163,8 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
                 }
                 ui.separator();
                 let snd = app.cfg.audio_playback;
-                let tip = if (app.player.speed - 1.0).abs() < 0.01 { "Som da gravação" } else { "O som toca só na velocidade 1×" };
-                if ui.selectable_label(snd, if snd { "🔊 Som" } else { "🔇 Som" }).on_hover_text(tip).clicked() {
+                let tip = if (app.player.speed - 1.0).abs() < 0.01 { tr("Som da gravação") } else { tr("O som toca só na velocidade 1×") };
+                if ui.selectable_label(snd, if snd { tr("🔊 Som") } else { tr("🔇 Som") }).on_hover_text(tip).clicked() {
                     app.cfg.audio_playback = !snd;
                     app.mark_dirty();
                     if let (Some(i), true) = (app.player.cur, app.player.handle.is_some()) {
@@ -171,14 +172,14 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
                         app.play_file(ctx, i, pos);
                     }
                 }
-                if ui.add(egui::Button::new("📷  Foto").min_size(vec2(0.0, 30.0))).clicked() {
+                if ui.add(egui::Button::new(tr("📷  Foto")).min_size(vec2(0.0, 30.0))).clicked() {
                     match app.player.last_src.clone() {
                         Some(src) if app.player.tex_seq > 0 => {
                             let name = app.player.cam.map(|c| app.cfg.channel_name(c)).unwrap_or_default();
                             let ch = app.player.cam.map(|c| app.cfg.chan(c)).unwrap_or_default();
                             app.save_frame(&src, format!("{name}_gravacao"), ch.rotate, ch.mirror);
                         }
-                        _ => app.toast("Reproduza um trecho para tirar a foto"),
+                        _ => app.toast(tr("Reproduza um trecho para tirar a foto")),
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -222,9 +223,9 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
         } else {
             painter.text(rect.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, "🎞", FontId::proportional(40.0), Color32::from_gray(90));
             let msg = if app.player.files.is_empty() {
-                "Sem gravações para esta câmera e data"
+                tr("Sem gravações para esta câmera e data")
             } else {
-                "Escolha um arquivo ou clique na linha do tempo"
+                tr("Escolha um arquivo ou clique na linha do tempo")
             };
             painter.text(rect.center() + vec2(0.0, 28.0), Align2::CENTER_CENTER, msg, FontId::proportional(14.0), Color32::from_gray(140));
         }
@@ -302,16 +303,16 @@ pub fn devices(app: &mut App, ctx: &egui::Context) {
     }
     egui::CentralPanel::default().frame(page_frame(app)).show(ctx, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Dispositivos").font(semi(22.0)));
-            ui.label(RichText::new(format!("{} cadastrados", app.cfg.devices.len())).color(p.dim));
+            ui.label(RichText::new(tr("Dispositivos")).font(semi(22.0)));
+            ui.label(RichText::new(trf("{} cadastrados", &[&app.cfg.devices.len()])).color(p.dim));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let b = egui::Button::new(RichText::new("+  Adicionar").color(Color32::WHITE)).fill(p.accent).min_size(vec2(0.0, 32.0));
+                let b = egui::Button::new(RichText::new(tr("+  Adicionar")).color(Color32::WHITE)).fill(p.accent).min_size(vec2(0.0, 32.0));
                 if ui.add(b).clicked() {
                     app.form = Some(Device::default());
                     app.form_is_new = true;
                     app.form_test = None;
                 }
-                let lbl = if app.discovering { "Procurando…" } else { "🔍  Procurar na rede" };
+                let lbl = if app.discovering { tr("Procurando…") } else { tr("🔍  Procurar na rede") };
                 if ui.add_enabled(!app.discovering, egui::Button::new(lbl).min_size(vec2(0.0, 32.0))).clicked() {
                     app.start_discovery();
                 }
@@ -323,7 +324,7 @@ pub fn devices(app: &mut App, ctx: &egui::Context) {
             card(&p).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("Encontradas na rede: {}", found.len())).font(semi(15.0)));
+                    ui.label(RichText::new(trf("Encontradas na rede: {}", &[&found.len()])).font(semi(15.0)));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.small_button("✖").clicked() {
                             app.found = None;
@@ -331,18 +332,18 @@ pub fn devices(app: &mut App, ctx: &egui::Context) {
                     });
                 });
                 if found.is_empty() {
-                    ui.label(RichText::new("Nenhuma câmera ONVIF respondeu. Verifique se estão na mesma rede e com ONVIF ativo.").color(p.dim));
+                    ui.label(RichText::new(tr("Nenhuma câmera ONVIF respondeu. Verifique se estão na mesma rede e com ONVIF ativo.")).color(p.dim));
                 }
                 for f in &found {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&f.ip).monospace());
-                        ui.label(RichText::new(format!("porta {}", f.port)).color(p.dim));
+                        ui.label(RichText::new(trf("porta {}", &[&f.port])).color(p.dim));
                         ui.label(&f.name);
                         let exists = app.cfg.devices.iter().any(|d| d.host == f.ip);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if exists {
-                                ui.label(RichText::new("já cadastrada").color(p.dim));
-                            } else if ui.button("Adicionar").clicked() {
+                                ui.label(RichText::new(tr("já cadastrada")).color(p.dim));
+                            } else if ui.button(tr("Adicionar")).clicked() {
                                 app.form = Some(Device {
                                     name: f.name.clone(),
                                     host: f.ip.clone(),
@@ -364,12 +365,12 @@ pub fn devices(app: &mut App, ctx: &egui::Context) {
             card(&p).fill(p.bad.gamma_multiply(0.12)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("Remover \"{name}\"? As gravações já feitas continuam na pasta.")));
+                    ui.label(RichText::new(trf("Remover \"{}\"? As gravações já feitas continuam na pasta.", &[&name])));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Cancelar").clicked() {
+                        if ui.button(tr("Cancelar")).clicked() {
                             app.confirm_delete = None;
                         }
-                        if ui.add(egui::Button::new(RichText::new("Remover").color(Color32::WHITE)).fill(p.bad)).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(tr("Remover")).color(Color32::WHITE)).fill(p.bad)).clicked() {
                             app.remove_device(id);
                             app.confirm_delete = None;
                             if app.form.as_ref().map(|f| f.id == id).unwrap_or(false) {
@@ -401,33 +402,33 @@ pub fn devices(app: &mut App, ctx: &egui::Context) {
                         ui.vertical(|ui| {
                             ui.label(RichText::new(&d.name).font(semi(15.5)));
                             let addr = if d.kind == DeviceKind::Demo {
-                                "Vídeo de demonstração (sem rede)".to_string()
+                                tr("Vídeo de demonstração (sem rede)").to_string()
                             } else {
-                                format!("{}:{} · {} canal(is) · grupo {}", d.host, d.rtsp_port, d.channels, d.group)
+                                trf("{}:{} · {} canal(is) · grupo {}", &[&d.host, &d.rtsp_port, &d.channels, &d.group])
                             };
                             ui.label(RichText::new(addr).color(p.dim).size(12.5));
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("🗑").on_hover_text("Remover").clicked() {
+                            if ui.button("🗑").on_hover_text(tr("Remover")).clicked() {
                                 app.confirm_delete = Some(d.id);
                             }
-                            if ui.button("✏  Editar").clicked() {
+                            if ui.button(tr("✏  Editar")).clicked() {
                                 app.form = Some(d.clone());
                                 app.form_is_new = false;
                                 app.form_test = None;
                             }
-                            if ui.button("▦  Abrir no mosaico").clicked() {
+                            if ui.button(tr("▦  Abrir no mosaico")).clicked() {
                                 app.open_device_in_grid(d.id);
                             }
                             ui.add_space(10.0);
                             let (txt, col) = if live > 0 {
-                                (format!("● {live} ao vivo"), p.ok)
+                                (trf("● {} ao vivo", &[&live]), p.ok)
                             } else if let Some(e) = &err {
                                 (format!("● {e}"), p.bad)
                             } else if !st.is_empty() {
-                                ("● conectando".into(), p.warn)
+                                (tr("● conectando").into(), p.warn)
                             } else {
-                                ("○ fora do mosaico".into(), p.dim)
+                                (tr("○ fora do mosaico").into(), p.dim)
                             };
                             ui.add(egui::Label::new(RichText::new(txt).color(col).size(12.5)).truncate());
                         });
@@ -438,14 +439,14 @@ pub fn devices(app: &mut App, ctx: &egui::Context) {
             ui.add_space(8.0);
             card(&p).fill(p.accent.gamma_multiply(0.07)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Como conectar câmeras iCSee / XMEye").font(semi(15.0)));
+                ui.label(RichText::new(tr("Como conectar câmeras iCSee / XMEye")).font(semi(15.0)));
                 ui.add_space(4.0);
                 for line in [
-                    "1. A câmera e o computador precisam estar na mesma rede (Wi-Fi ou cabo).",
-                    "2. Descubra o IP da câmera no app do celular ou com \"Procurar na rede\".",
-                    "3. Use o usuário (normalmente admin) e a senha da câmera; porta RTSP 554, ONVIF 8899.",
-                    "4. Em \"Marca / modelo de endereço\" escolha iCSee / XMEye e clique em Testar conexão.",
-                    "Gravadores (NVR/DVR): informe o número de canais — cada canal vira uma câmera na lista.",
+                    tr("1. A câmera e o computador precisam estar na mesma rede (Wi-Fi ou cabo)."),
+                    tr("2. Descubra o IP da câmera no app do celular ou com \"Procurar na rede\"."),
+                    tr("3. Use o usuário (normalmente admin) e a senha da câmera; porta RTSP 554, ONVIF 8899."),
+                    tr("4. Em \"Marca / modelo de endereço\" escolha iCSee / XMEye e clique em Testar conexão."),
+                    tr("Gravadores (NVR/DVR): informe o número de canais — cada canal vira uma câmera na lista."),
                 ] {
                     ui.label(RichText::new(line).color(p.dim).size(13.0));
                 }
@@ -453,8 +454,8 @@ pub fn devices(app: &mut App, ctx: &egui::Context) {
             if devs.is_empty() {
                 ui.add_space(40.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Nenhum dispositivo").font(semi(18.0)));
-                    ui.label(RichText::new("Adicione uma câmera IP ou gravador (NVR/DVR) pelo endereço IP, ou procure na rede.").color(p.dim));
+                    ui.label(RichText::new(tr("Nenhum dispositivo")).font(semi(18.0)));
+                    ui.label(RichText::new(tr("Adicione uma câmera IP ou gravador (NVR/DVR) pelo endereço IP, ou procure na rede.")).color(p.dim));
                 });
             }
         });
@@ -462,7 +463,7 @@ pub fn devices(app: &mut App, ctx: &egui::Context) {
 }
 
 fn field(ui: &mut Ui, label: &str) {
-    ui.label(RichText::new(label).size(12.5).color(ui.visuals().weak_text_color()));
+    ui.label(RichText::new(tr(label)).size(12.5).color(ui.visuals().weak_text_color()));
 }
 
 fn device_form(app: &mut App, ui: &mut Ui) {
@@ -472,17 +473,17 @@ fn device_form(app: &mut App, ui: &mut Ui) {
     let mut save = false;
     let mut test = false;
     egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-        ui.label(RichText::new(if app.form_is_new { "Novo dispositivo" } else { "Editar dispositivo" }).font(semi(18.0)));
+        ui.label(RichText::new(if app.form_is_new { tr("Novo dispositivo") } else { tr("Editar dispositivo") }).font(semi(18.0)));
         ui.add_space(10.0);
         let w = ui.available_width();
         field(ui, "Nome");
         ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(w));
         field(ui, "Grupo");
-        ui.add(egui::TextEdit::singleline(&mut d.group).desired_width(w).hint_text("ex.: Casa, Loja"));
+        ui.add(egui::TextEdit::singleline(&mut d.group).desired_width(w).hint_text(tr("ex.: Casa, Loja")));
         field(ui, "Tipo");
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut d.kind, DeviceKind::Rtsp, "Câmera / gravador IP");
-            ui.selectable_value(&mut d.kind, DeviceKind::Demo, "Demonstração");
+            ui.selectable_value(&mut d.kind, DeviceKind::Rtsp, tr("Câmera / gravador IP"));
+            ui.selectable_value(&mut d.kind, DeviceKind::Demo, tr("Demonstração"));
         });
         if d.kind == DeviceKind::Rtsp {
             ui.add_space(4.0);
@@ -509,7 +510,7 @@ fn device_form(app: &mut App, ui: &mut Ui) {
             });
             ui.add_space(4.0);
             field(ui, "Marca / modelo de endereço");
-            let cur = RTSP_PRESETS.iter().find(|x| x.1 == d.path_template).map(|x| x.0).unwrap_or("Personalizado");
+            let cur = RTSP_PRESETS.iter().find(|x| x.1 == d.path_template).map(|x| x.0).unwrap_or(tr("Personalizado"));
             egui::ComboBox::from_id_salt("preset").width(w).selected_text(cur).show_ui(ui, |ui| {
                 for (n, t) in RTSP_PRESETS {
                     if ui.selectable_label(d.path_template == *t, *n).clicked() {
@@ -519,7 +520,7 @@ fn device_form(app: &mut App, ui: &mut Ui) {
             });
             ui.add(egui::TextEdit::singleline(&mut d.path_template).desired_width(w).font(egui::TextStyle::Monospace));
             ui.label(
-                RichText::new("Marcadores: {user} {pass} {ch} {stream} (0 principal, 1 secundário)")
+                RichText::new(tr("Marcadores: {user} {pass} {ch} {stream} (0 principal, 1 secundário)"))
                     .size(11.5)
                     .color(p.dim),
             );
@@ -535,12 +536,12 @@ fn device_form(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(8.0);
         let n = d.channels.max(1);
-        egui::CollapsingHeader::new(RichText::new(format!("Ajustes por canal ({n})")).size(13.5))
+        egui::CollapsingHeader::new(RichText::new(trf("Ajustes por canal ({})", &[&n])).size(13.5))
             .id_salt("chan_cfg")
             .default_open(n <= 4)
             .show(ui, |ui| {
                 egui::Grid::new("chan_grid").num_columns(5).spacing([6.0, 4.0]).show(ui, |ui| {
-                    for h in ["", "Nome", "Girar", "Esp.", "Qualidade"] {
+                    for h in ["", tr("Nome"), tr("Girar"), tr("Esp."), tr("Qualidade")] {
                         ui.label(RichText::new(h).size(11.5).color(p.dim));
                     }
                     ui.end_row();
@@ -551,11 +552,11 @@ fn device_form(app: &mut App, ui: &mut Ui) {
                         let c = d.chan_mut(ch);
                         ui.label(RichText::new(ch.to_string()).color(p.dim));
                         ui.add(egui::TextEdit::singleline(&mut c.name).hint_text(hint).desired_width(130.0));
-                        if ui.button(format!("{}°", c.rotate as u32 * 90)).on_hover_text("Clique para girar 90°").clicked() {
+                        if ui.button(format!("{}°", c.rotate as u32 * 90)).on_hover_text(tr("Clique para girar 90°")).clicked() {
                             c.rotate = (c.rotate + 1) % 4;
                         }
                         ui.checkbox(&mut c.mirror, "");
-                        let q = ["Auto", "Alta", "Leve"];
+                        let q = [tr("Auto"), tr("Alta"), tr("Leve")];
                         egui::ComboBox::from_id_salt(("q", ch)).width(64.0).selected_text(q[c.quality.min(2) as usize]).show_ui(ui, |ui| {
                             for (v, l) in q.iter().enumerate() {
                                 ui.selectable_value(&mut c.quality, v as u8, *l);
@@ -572,7 +573,7 @@ fn device_form(app: &mut App, ui: &mut Ui) {
         ui.add_space(12.0);
         if d.kind == DeviceKind::Rtsp {
             ui.horizontal(|ui| {
-                if ui.add_enabled(!app.testing, egui::Button::new(if app.testing { "Testando…" } else { "🔌  Testar conexão" })).clicked() {
+                if ui.add_enabled(!app.testing, egui::Button::new(if app.testing { tr("Testando…") } else { tr("🔌  Testar conexão") })).clicked() {
                     test = true;
                 }
                 if app.testing {
@@ -581,7 +582,7 @@ fn device_form(app: &mut App, ui: &mut Ui) {
             });
             match &app.form_test {
                 Some(Ok(s)) => {
-                    ui.label(RichText::new(format!("✔ Conectou: {s}")).color(p.ok));
+                    ui.label(RichText::new(trf("✔ Conectou: {}", &[&s])).color(p.ok));
                 }
                 Some(Err(e)) => {
                     ui.label(RichText::new(format!("✖ {e}")).color(p.bad));
@@ -591,11 +592,11 @@ fn device_form(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(14.0);
         ui.horizontal(|ui| {
-            let b = egui::Button::new(RichText::new("Salvar").color(Color32::WHITE)).fill(p.accent).min_size(vec2(110.0, 32.0));
+            let b = egui::Button::new(RichText::new(tr("Salvar")).color(Color32::WHITE)).fill(p.accent).min_size(vec2(110.0, 32.0));
             if ui.add(b).clicked() {
                 save = true;
             }
-            if ui.add(egui::Button::new("Cancelar").min_size(vec2(90.0, 32.0))).clicked() {
+            if ui.add(egui::Button::new(tr("Cancelar")).min_size(vec2(90.0, 32.0))).clicked() {
                 close = true;
             }
         });
@@ -615,7 +616,7 @@ fn device_form(app: &mut App, ui: &mut Ui) {
             let name = d.name.clone();
             let id = d.id;
             app.cfg.devices.push(d);
-            app.log(EvKind::System, None, format!("Dispositivo adicionado: {name}"));
+            app.log(EvKind::System, None, trf("Dispositivo adicionado: {}", &[&name]));
             // coloca no mosaico automaticamente se houver espaço
             let n = app.tile_count();
             if let Some(i) = (0..n).find(|i| app.cfg.tiles[*i].is_none()) {
@@ -626,7 +627,7 @@ fn device_form(app: &mut App, ui: &mut Ui) {
         }
         app.form = None;
         app.mark_dirty();
-        app.toast("Dispositivo salvo");
+        app.toast(tr("Dispositivo salvo"));
         return;
     }
     if close {
@@ -643,13 +644,13 @@ pub fn events(app: &mut App, ctx: &egui::Context) {
     app.unseen_events = 0;
     egui::CentralPanel::default().frame(page_frame(app)).show(ctx, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Eventos").font(semi(22.0)));
-            ui.label(RichText::new(format!("{} registrados", app.events.len())).color(p.dim));
+            ui.label(RichText::new(tr("Eventos")).font(semi(22.0)));
+            ui.label(RichText::new(trf("{} registrados", &[&app.events.len()])).color(p.dim));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("🗑  Limpar lista").clicked() {
+                if ui.button(tr("🗑  Limpar lista")).clicked() {
                     app.events.clear();
                 }
-                if ui.button("📁  Abrir registro").clicked() {
+                if ui.button(tr("📁  Abrir registro")).clicked() {
                     let d = app.cfg.record_dir.clone();
                     app.open_folder(&d);
                 }
@@ -659,7 +660,7 @@ pub fn events(app: &mut App, ctx: &egui::Context) {
         ui.horizontal(|ui| {
             let kinds = [None, Some(EvKind::Motion), Some(EvKind::Connection), Some(EvKind::Record), Some(EvKind::Snapshot), Some(EvKind::Ptz), Some(EvKind::System)];
             for k in kinds {
-                let label = k.map(|k| k.label()).unwrap_or("Todos");
+                let label = k.map(|k| k.label()).unwrap_or(tr("Todos"));
                 let n = app.events.iter().filter(|e| k.map(|k| e.kind == k).unwrap_or(true)).count();
                 if ui.selectable_label(app.ev_filter == k, format!("{label}  {n}")).clicked() {
                     app.ev_filter = k;
@@ -680,7 +681,7 @@ pub fn events(app: &mut App, ctx: &egui::Context) {
                 .collect();
             if rows.is_empty() {
                 ui.add_space(30.0);
-                ui.vertical_centered(|ui| ui.label(RichText::new("Nada por aqui ainda").color(p.dim)));
+                ui.vertical_centered(|ui| ui.label(RichText::new(tr("Nada por aqui ainda")).color(p.dim)));
                 return;
             }
             egui::ScrollArea::vertical().auto_shrink([false; 2]).show_rows(ui, 34.0, rows.len(), |ui, range| {
@@ -702,7 +703,7 @@ pub fn events(app: &mut App, ctx: &egui::Context) {
                     if e.kind == EvKind::Motion {
                         if let Some(c) = e.cam {
                             if resp.hovered() {
-                                painter.text(pos2(rect.right() - 14.0, y), Align2::RIGHT_CENTER, "ver gravação ▸", FontId::proportional(12.5), p.accent);
+                                painter.text(pos2(rect.right() - 14.0, y), Align2::RIGHT_CENTER, tr("ver gravação ▸"), FontId::proportional(12.5), p.accent);
                             }
                             if resp.clicked() {
                                 goto = Some((c, e.time));
@@ -728,7 +729,7 @@ pub fn events(app: &mut App, ctx: &egui::Context) {
 pub fn settings(app: &mut App, ctx: &egui::Context) {
     let p = app.pal;
     egui::CentralPanel::default().frame(page_frame(app)).show(ctx, |ui| {
-        ui.label(RichText::new("Configurações").font(semi(22.0)));
+        ui.label(RichText::new(tr("Configurações")).font(semi(22.0)));
         ui.add_space(12.0);
         let before = serde_json::to_string(&app.cfg).unwrap_or_default();
         egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
@@ -739,15 +740,26 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                     ui.set_width(col_w);
                     card(&p).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        section_title(ui, &p, "Aparência");
+                        section_title(ui, &p, tr("Aparência"));
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
-                            ui.selectable_value(&mut app.cfg.dark, true, "🌙  Escuro");
-                            ui.selectable_value(&mut app.cfg.dark, false, "☀  Claro");
+                            ui.selectable_value(&mut app.cfg.dark, true, tr("🌙  Escuro"));
+                            ui.selectable_value(&mut app.cfg.dark, false, tr("☀  Claro"));
                         });
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            ui.label("Cor de destaque");
+                            ui.label(tr("Idioma"));
+                            for (code, name) in crate::i18n::LANGS {
+                                if ui.selectable_label(app.cfg.lang == code, name).clicked() && app.cfg.lang != code {
+                                    app.cfg.lang = code.to_string();
+                                    crate::i18n::set(code);
+                                    app.mark_dirty();
+                                }
+                            }
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.label(tr("Cor de destaque"));
                             for (i, (name, c)) in ACCENTS.iter().enumerate() {
                                 let col = Color32::from_rgb(c[0], c[1], c[2]);
                                 let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
@@ -755,7 +767,7 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                                 if app.cfg.accent == i {
                                     ui.painter().circle_stroke(r.center(), 12.0, Stroke::new(2.0, p.text));
                                 }
-                                if resp.on_hover_text(*name).clicked() {
+                                if resp.on_hover_text(tr(name)).clicked() {
                                     app.cfg.accent = i;
                                 }
                             }
@@ -764,50 +776,50 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                     ui.add_space(12.0);
                     card(&p).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        section_title(ui, &p, "Imagem e desempenho");
+                        section_title(ui, &p, tr("Imagem e desempenho"));
                         ui.add_space(4.0);
-                        ui.checkbox(&mut app.cfg.best_quality, "Sempre abrir as câmeras na melhor resolução (fluxo principal)");
+                        ui.checkbox(&mut app.cfg.best_quality, tr("Sempre abrir as câmeras na melhor resolução (fluxo principal)"));
                         ui.add_enabled_ui(!app.cfg.best_quality, |ui| {
-                            ui.checkbox(&mut app.cfg.auto_substream, "Mosaico usa o fluxo leve; tela única usa alta qualidade");
+                            ui.checkbox(&mut app.cfg.auto_substream, tr("Mosaico usa o fluxo leve; tela única usa alta qualidade"));
                         });
                         ui.horizontal(|ui| {
-                            ui.label("Resolução do fluxo principal");
-                            let cur = MAX_HEIGHTS.iter().find(|(h, _)| *h == app.cfg.max_height).map(|x| x.1).unwrap_or("Nativa");
+                            ui.label(tr("Resolução do fluxo principal"));
+                            let cur = MAX_HEIGHTS.iter().find(|(h, _)| *h == app.cfg.max_height).map(|x| tr(x.1)).unwrap_or(tr("Nativa"));
                             egui::ComboBox::from_id_salt("max_h").selected_text(cur).show_ui(ui, |ui| {
                                 for (h, n) in MAX_HEIGHTS {
-                                    ui.selectable_value(&mut app.cfg.max_height, *h, *n);
+                                    ui.selectable_value(&mut app.cfg.max_height, *h, tr(n));
                                 }
                             });
                         });
                         ui.label(
-                            RichText::new("Nativa = a imagem exatamente como a câmera envia (ideal para zoom digital). Com muitas câmeras abertas, um limite alivia o processador.")
+                            RichText::new(tr("Nativa = a imagem exatamente como a câmera envia (ideal para zoom digital). Com muitas câmeras abertas, um limite alivia o processador."))
                                 .size(12.0)
                                 .color(p.dim),
                         );
-                        ui.checkbox(&mut app.cfg.hwaccel, "Usar a placa de vídeo para decodificar (recomendado)");
-                        ui.checkbox(&mut app.cfg.fill_tiles, "Preencher as telas do mosaico (corta um pouco as bordas)");
+                        ui.checkbox(&mut app.cfg.hwaccel, tr("Usar a placa de vídeo para decodificar (recomendado)"));
+                        ui.checkbox(&mut app.cfg.fill_tiles, tr("Preencher as telas do mosaico (corta um pouco as bordas)"));
                         ui.horizontal(|ui| {
-                            ui.label("Limite de quadros no mosaico");
-                            ui.add(egui::Slider::new(&mut app.cfg.grid_fps, 0..=30).suffix(" qps"));
+                            ui.label(tr("Limite de quadros no mosaico"));
+                            ui.add(egui::Slider::new(&mut app.cfg.grid_fps, 0..=30).suffix(format!(" {}", tr("qps"))));
                         });
-                        ui.label(RichText::new("Vale para o fluxo leve. 0 = sem limite. Valores menores economizam processador.").size(12.0).color(p.dim));
+                        ui.label(RichText::new(tr("Vale para o fluxo leve. 0 = sem limite. Valores menores economizam processador.")).size(12.0).color(p.dim));
                     });
                     ui.add_space(12.0);
                     card(&p).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        section_title(ui, &p, "Som");
+                        section_title(ui, &p, tr("Som"));
                         ui.add_space(4.0);
-                        ui.checkbox(&mut app.cfg.audio_auto, "Ligar o som automaticamente ao ampliar uma câmera");
-                        ui.checkbox(&mut app.cfg.audio_playback, "Tocar o som das gravações (velocidade 1×)");
+                        ui.checkbox(&mut app.cfg.audio_auto, tr("Ligar o som automaticamente ao ampliar uma câmera"));
+                        ui.checkbox(&mut app.cfg.audio_playback, tr("Tocar o som das gravações (velocidade 1×)"));
                         ui.horizontal(|ui| {
-                            ui.label("Volume");
+                            ui.label(tr("Volume"));
                             let mut v = app.cfg.audio_volume * 100.0;
                             if ui.add(egui::Slider::new(&mut v, 0.0..=150.0).suffix("%").integer()).changed() {
                                 app.cfg.audio_volume = v / 100.0;
                             }
                         });
                         ui.label(
-                            RichText::new("Só uma câmera toca por vez. No Ao vivo use o ícone 🔊 da tela, o botão Som ou a tecla M.")
+                            RichText::new(tr("Só uma câmera toca por vez. No Ao vivo use o ícone 🔊 da tela, o botão Som ou a tecla M."))
                                 .size(12.0)
                                 .color(p.dim),
                         );
@@ -815,19 +827,19 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                     ui.add_space(12.0);
                     card(&p).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        section_title(ui, &p, "Detecção de movimento");
+                        section_title(ui, &p, tr("Detecção de movimento"));
                         ui.add_space(4.0);
-                        ui.checkbox(&mut app.cfg.motion_enabled, "Detectar movimento nas câmeras abertas");
+                        ui.checkbox(&mut app.cfg.motion_enabled, tr("Detectar movimento nas câmeras abertas"));
                         ui.add_enabled_ui(app.cfg.motion_enabled, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label("Sensibilidade");
+                                ui.label(tr("Sensibilidade"));
                                 ui.add(egui::Slider::new(&mut app.cfg.motion_sensitivity, 0.05..=1.0).show_value(false));
                             });
-                            ui.checkbox(&mut app.cfg.motion_record, "Gravar automaticamente ao detectar movimento");
+                            ui.checkbox(&mut app.cfg.motion_record, tr("Gravar automaticamente ao detectar movimento"));
                             ui.horizontal(|ui| {
-                                ui.label("Gravar por");
+                                ui.label(tr("Gravar por"));
                                 ui.add(egui::DragValue::new(&mut app.cfg.motion_record_secs).range(5..=600).suffix(" s"));
-                                ui.label("após o último movimento");
+                                ui.label(tr("após o último movimento"));
                             });
                         });
                     });
@@ -837,53 +849,53 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                     ui.set_width(col_w);
                     card(&p).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        section_title(ui, &p, "Gravações e fotos");
+                        section_title(ui, &p, tr("Gravações e fotos"));
                         ui.add_space(4.0);
-                        ui.label("Pasta das gravações");
+                        ui.label(tr("Pasta das gravações"));
                         let mut rd = app.cfg.record_dir.to_string_lossy().into_owned();
                         ui.horizontal(|ui| {
                             if ui.add(egui::TextEdit::singleline(&mut rd).desired_width(ui.available_width() - 70.0)).changed() {
                                 app.cfg.record_dir = rd.clone().into();
                             }
-                            if ui.button("Abrir").clicked() {
+                            if ui.button(tr("Abrir")).clicked() {
                                 app.open_folder(&app.cfg.record_dir);
                             }
                         });
-                        ui.label("Pasta das fotos");
+                        ui.label(tr("Pasta das fotos"));
                         let mut sd = app.cfg.snapshot_dir.to_string_lossy().into_owned();
                         ui.horizontal(|ui| {
                             if ui.add(egui::TextEdit::singleline(&mut sd).desired_width(ui.available_width() - 70.0)).changed() {
                                 app.cfg.snapshot_dir = sd.clone().into();
                             }
-                            if ui.button("Abrir").clicked() {
+                            if ui.button(tr("Abrir")).clicked() {
                                 app.open_folder(&app.cfg.snapshot_dir);
                             }
                         });
                         ui.horizontal(|ui| {
-                            ui.label("Dividir arquivos a cada");
+                            ui.label(tr("Dividir arquivos a cada"));
                             ui.add(egui::DragValue::new(&mut app.cfg.segment_minutes).range(1..=120).suffix(" min"));
                         });
-                        ui.label(RichText::new("A gravação copia o vídeo da câmera sem recomprimir — quase não usa processador.").size(12.0).color(p.dim));
+                        ui.label(RichText::new(tr("A gravação copia o vídeo da câmera sem recomprimir — quase não usa processador.")).size(12.0).color(p.dim));
                     });
                     ui.add_space(12.0);
                     card(&p).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        section_title(ui, &p, "Ronda automática");
+                        section_title(ui, &p, tr("Ronda automática"));
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
-                            ui.label("Trocar câmeras a cada");
+                            ui.label(tr("Trocar câmeras a cada"));
                             ui.add(egui::DragValue::new(&mut app.cfg.tour_seconds).range(3..=600).suffix(" s"));
                         });
                     });
                     ui.add_space(12.0);
                     card(&p).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        section_title(ui, &p, "Sistema");
+                        section_title(ui, &p, tr("Sistema"));
                         ui.add_space(4.0);
-                        ui.label("Programa de vídeo (ffmpeg)");
+                        ui.label(tr("Programa de vídeo (ffmpeg)"));
                         ui.horizontal(|ui| {
                             ui.add(egui::TextEdit::singleline(&mut app.cfg.ffmpeg).desired_width(ui.available_width() - 92.0));
-                            if ui.button("Verificar").clicked() {
+                            if ui.button(tr("Verificar")).clicked() {
                                 app.ffmpeg_info = None;
                                 app.check_ffmpeg();
                             }
@@ -899,17 +911,17 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                         }
                         ui.add_space(6.0);
                         ui.add_space(4.0);
-                        ui.checkbox(&mut app.cfg.tray, "Ao fechar a janela, continuar na bandeja (segue gravando)");
+                        ui.checkbox(&mut app.cfg.tray, tr("Ao fechar a janela, continuar na bandeja (segue gravando)"));
                         let mut auto = app.cfg.autostart;
-                        if ui.checkbox(&mut auto, "Iniciar com o Windows (minimizado na bandeja)").changed() {
+                        if ui.checkbox(&mut auto, tr("Iniciar com o Windows (minimizado na bandeja)")).changed() {
                             match crate::tray::set_autostart(auto) {
                                 Ok(()) => app.cfg.autostart = auto,
-                                Err(e) => app.toast(format!("Não foi possível alterar o início automático: {e}")),
+                                Err(e) => app.toast(trf("Não foi possível alterar o início automático: {}", &[&e])),
                             }
                         }
                         ui.add_space(6.0);
-                        ui.label(RichText::new(format!("Configuração salva em {}", crate::config::Config::path().display())).size(12.0).color(p.dim));
-                        ui.label(RichText::new(format!("VMS Lite {} · local, sem nuvem", env!("CARGO_PKG_VERSION"))).size(12.0).color(p.dim));
+                        ui.label(RichText::new(trf("Configuração salva em {}", &[&crate::config::Config::path().display()])).size(12.0).color(p.dim));
+                        ui.label(RichText::new(trf("VMS Lite {} · local, sem nuvem", &[&env!("CARGO_PKG_VERSION")])).size(12.0).color(p.dim));
                     });
                 });
             });

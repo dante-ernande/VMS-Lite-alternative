@@ -4,6 +4,7 @@
 mod app;
 mod audio;
 mod gpu;
+mod i18n;
 mod config;
 mod onvif;
 mod pages;

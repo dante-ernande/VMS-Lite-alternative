@@ -230,9 +230,9 @@ fn run(sh: &Arc<AudioShared>, ffmpeg: &str, src: &AudioSource, ctx: &egui::Conte
             Ok(c) => c,
             Err(e) => {
                 let msg = if e.kind() == std::io::ErrorKind::NotFound {
-                    "ffmpeg não encontrado — ajuste em Configurações".to_string()
+                    crate::i18n::tr("ffmpeg não encontrado — ajuste em Configurações").to_string()
                 } else {
-                    format!("Falha ao iniciar ffmpeg: {e}")
+                    crate::i18n::trf("Falha ao iniciar ffmpeg: {}", &[&e])
                 };
                 set_status(sh, AudioStatus::Error(msg), ctx);
                 return;

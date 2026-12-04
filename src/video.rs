@@ -341,9 +341,9 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
             Ok(c) => c,
             Err(e) => {
                 let msg = if e.kind() == std::io::ErrorKind::NotFound {
-                    "ffmpeg não encontrado — ajuste em Configurações".to_string()
+                    crate::i18n::tr("ffmpeg não encontrado — ajuste em Configurações").to_string()
                 } else {
-                    format!("Falha ao iniciar ffmpeg: {e}")
+                    crate::i18n::trf("Falha ao iniciar ffmpeg: {}", &[&e])
                 };
                 set_status(sh, Status::Error(msg), ctx);
                 if is_file {
@@ -439,15 +439,15 @@ pub fn humanize(e: &str) -> String {
     let e = &redact(e);
     let l = e.to_lowercase();
     if l.contains("401") || l.contains("unauthorized") {
-        "Usuário ou senha incorretos".into()
+        crate::i18n::tr("Usuário ou senha incorretos").into()
     } else if l.contains("timed out") || l.contains("timeout") {
-        "Sem resposta da câmera (tempo esgotado)".into()
+        crate::i18n::tr("Sem resposta da câmera (tempo esgotado)").into()
     } else if l.contains("refused") {
-        "Conexão recusada — verifique IP e porta".into()
+        crate::i18n::tr("Conexão recusada — verifique IP e porta").into()
     } else if l.contains("404") || l.contains("not found") {
-        "Endereço de vídeo não encontrado".into()
+        crate::i18n::tr("Endereço de vídeo não encontrado").into()
     } else if e.is_empty() {
-        "Conexão perdida".into()
+        crate::i18n::tr("Conexão perdida").into()
     } else {
         e.chars().take(90).collect()
     }

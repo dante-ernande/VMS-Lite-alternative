@@ -7,6 +7,7 @@ use crate::app::{layout_cells, App};
 use crate::live::{draw_frame, image_geom, res_label, shadow_text, status_color};
 use crate::theme::semi;
 use crate::video::Status;
+use crate::i18n::{tr, trf};
 
 fn cpu_color(app: &App, pct: f32) -> Color32 {
     if pct >= 60.0 {
@@ -25,7 +26,7 @@ pub fn perf_window(app: &mut App, ctx: &egui::Context) {
     }
     let p = app.pal;
     let mut open = true;
-    egui::Window::new(RichText::new("Desempenho").font(semi(16.0)))
+    egui::Window::new(RichText::new(tr("Desempenho")).font(semi(16.0)))
         .open(&mut open)
         .collapsible(false)
         .resizable(true)
@@ -36,13 +37,11 @@ pub fn perf_window(app: &mut App, ctx: &egui::Context) {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("{total:.0}%")).font(semi(26.0)).color(cpu_color(app, total)));
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("da CPU no total (100% = todos os núcleos)").color(p.dim).size(12.5));
+                    ui.label(RichText::new(tr("da CPU no total (100% = todos os núcleos)")).color(p.dim).size(12.5));
                     ui.label(
-                        RichText::new(format!(
-                            "Interface {:.1}% · {:.0} MB de memória · {} núcleos",
-                            app.perf.app.pct,
-                            app.perf.app_mem,
-                            crate::perf::cores() as u32
+                        RichText::new(trf(
+                            "Interface {}% · {} MB de memória · {} núcleos",
+                            &[&format!("{:.1}", app.perf.app.pct), &format!("{:.0}", app.perf.app_mem), &(crate::perf::cores() as u32)],
                         ))
                         .color(p.dim)
                         .size(12.5),
@@ -50,9 +49,9 @@ pub fn perf_window(app: &mut App, ctx: &egui::Context) {
                 });
             });
             let gpu = if crate::gpu::available() {
-                ("● Vídeo convertido na GPU (YUV → RGB em shader)", p.ok)
+                (tr("● Vídeo convertido na GPU (YUV → RGB em shader)"), p.ok)
             } else {
-                ("● Modo de compatibilidade: conversão de cor na CPU", p.warn)
+                (tr("● Modo de compatibilidade: conversão de cor na CPU"), p.warn)
             };
             ui.label(RichText::new(gpu.0).color(gpu.1).size(12.5));
             ui.add_space(8.0);
@@ -71,7 +70,7 @@ pub fn perf_window(app: &mut App, ctx: &egui::Context) {
                     let res = if h > 0 { format!("{w}×{h} ({})", res_label(h)) } else { "—".into() };
                     (
                         app.cfg.channel_name(s.cam),
-                        if s.main { "principal".into() } else { "leve".into() },
+                        if s.main { tr("principal").into() } else { tr("leve").into() },
                         res,
                         fps,
                         s.cpu.pct,
@@ -82,7 +81,7 @@ pub fn perf_window(app: &mut App, ctx: &egui::Context) {
                 .collect();
             rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
             egui::Grid::new("perf_grid").striped(true).num_columns(6).spacing([14.0, 6.0]).show(ui, |ui| {
-                for h in ["Câmera", "Fluxo", "Resolução", "qps", "CPU", "Memória"] {
+                for h in [tr("Câmera"), tr("Fluxo"), tr("Resolução"), tr("qps"), tr("CPU"), tr("Memória")] {
                     ui.label(RichText::new(h).color(p.dim).size(12.0).strong());
                 }
                 ui.end_row();
@@ -97,7 +96,7 @@ pub fn perf_window(app: &mut App, ctx: &egui::Context) {
                 }
                 if let Some(a) = &app.live_audio {
                     ui.label(format!("🔊 {}", app.cfg.channel_name(a.cam)));
-                    ui.label(RichText::new("som").color(p.dim));
+                    ui.label(RichText::new(tr("som")).color(p.dim));
                     ui.label("");
                     ui.label("");
                     ui.label(format!("{:.1}%", app.perf.audio.pct));
@@ -106,8 +105,8 @@ pub fn perf_window(app: &mut App, ctx: &egui::Context) {
                 }
                 for (c, m) in &app.perf.rec {
                     ui.label(format!("⏺ {}", app.cfg.channel_name(*c)));
-                    ui.label(RichText::new("gravação").color(p.dim));
-                    ui.label(RichText::new("cópia direta").color(p.dim));
+                    ui.label(RichText::new(tr("gravação")).color(p.dim));
+                    ui.label(RichText::new(tr("cópia direta")).color(p.dim));
                     ui.label("");
                     ui.label(format!("{:.1}%", m.pct));
                     ui.label("");
@@ -115,7 +114,7 @@ pub fn perf_window(app: &mut App, ctx: &egui::Context) {
                 }
             });
             if rows.is_empty() {
-                ui.label(RichText::new("Nenhum fluxo aberto.").color(p.dim));
+                ui.label(RichText::new(tr("Nenhum fluxo aberto.")).color(p.dim));
             }
             ui.add_space(8.0);
             ui.label(
@@ -142,7 +141,7 @@ pub fn help_window(app: &mut App, ctx: &egui::Context) {
     }
     let p = app.pal;
     let mut open = true;
-    egui::Window::new(RichText::new("Atalhos e dicas").font(semi(16.0)))
+    egui::Window::new(RichText::new(tr("Atalhos e dicas")).font(semi(16.0)))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -150,33 +149,33 @@ pub fn help_window(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             let sections: [(&str, &[(&str, &str)]); 3] = [
                 (
-                    "Teclado",
+                    tr("Teclado"),
                     &[
-                        ("F1", "Esta ajuda"),
-                        ("F2", "Mostrar / ocultar a lista de câmeras"),
-                        ("F11 · Esc", "Tela cheia · sair"),
-                        ("Ctrl+1…9", "Trocar de visualização"),
-                        ("M", "Ligar / desligar o som da câmera selecionada"),
-                        ("+  −  0", "Zoom digital na tela selecionada / redefinir"),
+                        ("F1", tr("Esta ajuda")),
+                        ("F2", tr("Mostrar / ocultar a lista de câmeras")),
+                        (tr("F11 · Esc"), tr("Tela cheia · sair")),
+                        (tr("Ctrl+1…9"), tr("Trocar de visualização")),
+                        ("M", tr("Ligar / desligar o som da câmera selecionada")),
+                        ("+  −  0", tr("Zoom digital na tela selecionada / redefinir")),
                     ],
                 ),
                 (
-                    "Mouse",
+                    tr("Mouse"),
                     &[
-                        ("Duplo clique", "Ampliar a tela / voltar ao mosaico"),
-                        ("Roda", "Zoom digital no ponto do cursor"),
-                        ("Arrastar (com zoom)", "Mover a imagem ampliada"),
-                        ("Clique do meio", "Redefinir o zoom"),
-                        ("Arrastar tela → tela", "Trocar as câmeras de lugar"),
-                        ("Arrastar câmera da lista", "Colocar no mosaico (ou reordenar dispositivos)"),
-                        ("Clique direito", "Foto, gravar, girar, espelhar, renomear, qualidade…"),
+                        (tr("Duplo clique"), tr("Ampliar a tela / voltar ao mosaico")),
+                        (tr("Roda"), tr("Zoom digital no ponto do cursor")),
+                        (tr("Arrastar (com zoom)"), tr("Mover a imagem ampliada")),
+                        (tr("Clique do meio"), tr("Redefinir o zoom")),
+                        (tr("Arrastar tela → tela"), tr("Trocar as câmeras de lugar")),
+                        (tr("Arrastar câmera da lista"), tr("Colocar no mosaico (ou reordenar dispositivos)")),
+                        (tr("Clique direito"), tr("Foto, gravar, girar, espelhar, renomear, qualidade…")),
                     ],
                 ),
                 (
-                    "Janelas",
+                    tr("Janelas"),
                     &[
-                        ("Clique direito na aba da visualização", "Abrir em outra janela (outro monitor)"),
-                        ("Clique no indicador \"ao vivo · qps\"", "Painel de desempenho"),
+                        (tr("Clique direito na aba da visualização"), tr("Abrir em outra janela (outro monitor)")),
+                        (tr("Clique no indicador \"ao vivo · qps\""), tr("Painel de desempenho")),
                     ],
                 ),
             ];
@@ -303,7 +302,7 @@ fn popout_ui(app: &mut App, ctx: &egui::Context, k: usize) {
                     } else {
                         let msg = match &v.status {
                             Status::Error(e) => e.clone(),
-                            _ => "Conectando…".into(),
+                            _ => tr("Conectando…").into(),
                         };
                         painter.text(r.center(), Align2::CENTER_CENTER, msg, FontId::proportional(13.0), p.dim);
                     }
@@ -317,7 +316,7 @@ fn popout_ui(app: &mut App, ctx: &egui::Context, k: usize) {
                     if app.is_recording(c) {
                         let rr = Rect::from_min_size(pos2(r.right() - 52.0, r.top() + 8.0), vec2(44.0, 20.0));
                         painter.rect_filled(rr, 6.0, p.bad.gamma_multiply(0.9));
-                        painter.text(rr.center(), Align2::CENTER_CENTER, "REC", FontId::proportional(11.5), Color32::WHITE);
+                        painter.text(rr.center(), Align2::CENTER_CENTER, tr("REC"), FontId::proportional(11.5), Color32::WHITE);
                     }
                     if v.has_frame && r.width() > 260.0 {
                         let ts = Local::now().format("%d/%m/%Y %H:%M:%S").to_string();
@@ -330,20 +329,20 @@ fn popout_ui(app: &mut App, ctx: &egui::Context, k: usize) {
             }
             resp.context_menu(|ui| {
                 if let Some(c) = cam {
-                    if ui.button("📷  Tirar foto").clicked() {
+                    if ui.button(tr("📷  Tirar foto")).clicked() {
                         app.snapshot(c);
                         ui.close_menu();
                     }
-                    if ui.button(if maxed.is_some() { "▦  Voltar ao mosaico" } else { "⛶  Ampliar" }).clicked() {
+                    if ui.button(if maxed.is_some() { tr("▦  Voltar ao mosaico") } else { tr("⛶  Ampliar") }).clicked() {
                         maxed = if maxed.is_some() { None } else { Some(i) };
                         ui.close_menu();
                     }
                 }
-                if ui.button(if fs { "Sair da tela cheia" } else { "⛶  Tela cheia (F11)" }).clicked() {
+                if ui.button(if fs { tr("Sair da tela cheia") } else { tr("⛶  Tela cheia (F11)") }).clicked() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs));
                     ui.close_menu();
                 }
-                if ui.button("✖  Fechar esta janela").clicked() {
+                if ui.button(tr("✖  Fechar esta janela")).clicked() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     ui.close_menu();
                 }
