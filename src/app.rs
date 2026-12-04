@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
@@ -86,6 +87,11 @@ pub struct DZoom {
 pub const ZOOM_MAX: f32 = 8.0;
 
 pub struct TileView {
+    /// Fonte do quadro (desenhada na GPU por `gpu::paint`).
+    pub src: Arc<video::Shared>,
+    /// Já chegou ao menos um quadro.
+    pub has_frame: bool,
+    /// Textura RGB — só no modo de compatibilidade (sem shader).
     pub tex: Option<egui::TextureId>,
     pub status: Status,
     pub fps: f32,
@@ -117,6 +123,8 @@ pub struct Player {
     pub audio: Option<AudioHandle>,
     /// Resolução do vídeo em reprodução.
     pub res: [usize; 2],
+    /// Último quadro exibido (continua na tela durante a pausa).
+    pub last_src: Option<Arc<video::Shared>>,
 }
 
 /// Som ao vivo de uma câmera.
@@ -154,6 +162,8 @@ pub struct App {
     pub maximized: Option<usize>,
     pub immersive: bool,
     pub tile_quality: [u8; 16],
+    /// Limite de resolução usado por tela no último quadro (ver `want_cap`).
+    pub tile_cap: [u32; 16],
     pub zoom: HashMap<usize, DZoom>,
     pub streams: HashMap<String, LiveStream>,
     pub recorders: HashMap<ChannelRef, Recorder>,
@@ -277,6 +287,10 @@ pub fn layout_cells(id: usize) -> Vec<(f32, f32, f32, f32)> {
     }
 }
 
+fn i420_len_ok(buf: &[u8], w: usize, h: usize) -> bool {
+    w > 0 && h > 0 && buf.len() >= video::i420_len(w, h)
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, shot: Option<PathBuf>) -> Self {
         crate::theme::install_fonts(&cc.egui_ctx);
@@ -294,6 +308,7 @@ impl App {
             maximized: None,
             immersive: false,
             tile_quality: [0; 16],
+            tile_cap: [0; 16],
             zoom: HashMap::new(),
             streams: HashMap::new(),
             recorders: HashMap::new(),
@@ -344,6 +359,7 @@ impl App {
                 paused: false,
                 audio: None,
                 res: [1280, 720],
+                last_src: None,
             },
             durations: HashMap::new(),
             probing: HashSet::new(),
@@ -498,7 +514,10 @@ impl App {
     }
 
     pub fn tile_main(&self, i: usize) -> bool {
-        match self.tile_quality[i.min(15)] {
+        // ajuste da tela (menu) > ajuste da câmera > padrão
+        let per_cam = self.tile_cam(i).map(|c| self.cfg.chan(c).quality).unwrap_or(0);
+        let q = if self.tile_quality[i.min(15)] != 0 { self.tile_quality[i.min(15)] } else { per_cam };
+        match q {
             1 => true,
             2 => false,
             _ => {
@@ -518,7 +537,26 @@ impl App {
         }
     }
 
-    fn stream_spec(&self, c: ChannelRef, main: bool) -> Option<(String, Spec)> {
+    /// Limite de altura para o fluxo principal de uma tela. Nos layouts com
+    /// muitas telas (6+) e com "resolução adaptativa" ligada, decodifica só o
+    /// necessário para o tamanho da tela; ampliada, com zoom ou em layouts de
+    /// até 4 telas usa a resolução nativa (ou o limite das Configurações).
+    pub fn want_cap(&self, i: usize, tile_px_h: f32) -> u32 {
+        let base = self.cfg.max_height;
+        let small_tiles = self.maximized.is_none() && self.tile_count() >= 6;
+        if !self.cfg.adaptive_res || !small_tiles || self.tile_zoom(i, self.tile_cam(i)).is_some() {
+            return base;
+        }
+        let need = tile_px_h * 1.25;
+        let step = [720u32, 1080, 1440, 2160].into_iter().find(|s| *s as f32 >= need).unwrap_or(0);
+        match (base, step) {
+            (0, s) => s,
+            (b, 0) => b,
+            (b, s) => b.min(s),
+        }
+    }
+
+    fn stream_spec(&self, c: ChannelRef, main: bool, cap: u32) -> Option<(String, Spec)> {
         let d = self.cfg.device(c.device)?;
         let sens = if self.cfg.motion_enabled { self.cfg.motion_sensitivity.max(0.01) } else { 0.0 };
         Some(match d.kind {
@@ -541,7 +579,7 @@ impl App {
                 let url = d.rtsp_url(c.ch, main);
                 // fluxo principal: resolução nativa (ou o limite escolhido);
                 // fluxo secundário: já é pequeno, decodifica como vem
-                let (max_h, fps) = if main { (self.cfg.max_height, 0) } else { (0, self.cfg.grid_fps) };
+                let (max_h, fps) = if main { (cap, 0) } else { (0, self.cfg.grid_fps) };
                 (
                     format!("{url}|{max_h}|{fps}|{}|{}", self.cfg.hwaccel, self.cfg.ffmpeg),
                     Spec {
@@ -559,8 +597,8 @@ impl App {
     }
 
     /// Garante que o fluxo exista e devolve sua chave.
-    pub fn touch_stream(&mut self, ctx: &egui::Context, c: ChannelRef, main: bool) -> Option<String> {
-        let (key, spec) = self.stream_spec(c, main)?;
+    pub fn touch_stream(&mut self, ctx: &egui::Context, c: ChannelRef, main: bool, cap: u32) -> Option<String> {
+        let (key, spec) = self.stream_spec(c, main, cap)?;
         let now = Instant::now();
         if let Some(s) = self.streams.get_mut(&key) {
             s.last_used = now;
@@ -579,8 +617,10 @@ impl App {
         let s = self.streams.get_mut(key)?;
         let inner = s.handle.shared.inner.lock().ok()?;
         let status = inner.status.clone();
-        if inner.seq != s.tex_seq && !inner.rgb.is_empty() && inner.rgb.len() == inner.w * inner.h * 3 {
-            let img = egui::ColorImage::from_rgb([inner.w, inner.h], &inner.rgb);
+        // modo de compatibilidade: converte na CPU quando não há shader
+        if !crate::gpu::available() && inner.seq != s.tex_seq && inner.buf.len() >= video::i420_len(inner.w, inner.h) && inner.seq > 0 {
+            let rgb = video::i420_to_rgb(&inner.buf, inner.w, inner.h, inner.full_range, inner.bt709);
+            let img = egui::ColorImage::from_rgb([inner.w, inner.h], &rgb);
             match &mut s.tex {
                 Some(t) => t.set(img, TextureOptions::LINEAR),
                 None => s.tex = Some(ctx.load_texture(key, img, TextureOptions::LINEAR)),
@@ -589,6 +629,8 @@ impl App {
         }
         let motion = inner.motion_at.map(|t| t.elapsed() < Duration::from_secs(3)).unwrap_or(false);
         let v = TileView {
+            src: s.handle.shared.clone(),
+            has_frame: inner.seq > 0,
             tex: if inner.seq > 0 { s.tex.as_ref().map(|t| t.id()) } else { None },
             status,
             fps: inner.fps,
@@ -596,6 +638,22 @@ impl App {
             res: [inner.w, inner.h],
         };
         Some(v)
+    }
+
+    /// Outro fluxo já com imagem da mesma câmera — exibido enquanto o novo
+    /// (outra resolução/qualidade) conecta, para não piscar a tela preta.
+    pub fn fallback_view(&mut self, ctx: &egui::Context, c: ChannelRef, except: &str) -> Option<TileView> {
+        let key = self
+            .streams
+            .iter()
+            .filter(|(k, s)| s.cam == c && k.as_str() != except)
+            .filter(|(_, s)| s.handle.shared.inner.lock().map(|i| i.seq > 0 && i.status == Status::Live).unwrap_or(false))
+            .map(|(k, _)| k.clone())
+            .next()?;
+        if let Some(s) = self.streams.get_mut(&key) {
+            s.last_used = Instant::now();
+        }
+        self.view(ctx, &key)
     }
 
     pub fn cam_stream_key(&self, c: ChannelRef) -> Option<&String> {
@@ -623,7 +681,8 @@ impl App {
         for i in self.visible_tiles() {
             if let Some(c) = self.tile_cam(i) {
                 let main = self.tile_main(i);
-                self.touch_stream(ctx, c, main);
+                let cap = self.tile_cap[i.min(15)];
+                self.touch_stream(ctx, c, main, cap);
             }
         }
     }
@@ -763,19 +822,26 @@ impl App {
             return;
         };
         let Some(s) = self.streams.get(&key) else { return };
-        let (rgb, w, h) = {
-            let i = s.handle.shared.inner.lock().unwrap();
-            (i.rgb.clone(), i.w, i.h)
-        };
+        let shared = s.handle.shared.clone();
         let name = self.cfg.channel_name(c);
-        self.save_png(rgb, w, h, name);
+        let ch = self.cfg.chan(c);
+        self.save_frame(&shared, name, ch.rotate, ch.mirror);
     }
 
-    pub fn save_png(&mut self, rgb: Vec<u8>, w: usize, h: usize, name: String) {
-        if rgb.len() != w * h * 3 || rgb.is_empty() {
+    /// Salva o quadro atual de `src` como PNG (convertido e girado em segundo plano).
+    pub fn save_frame(&mut self, src: &video::Shared, name: String, rotate: u8, mirror: bool) {
+        let (buf, w, h, full, bt709) = {
+            let i = src.inner.lock().unwrap();
+            (i.buf.clone(), i.w, i.h, i.full_range, i.bt709)
+        };
+        if i420_len_ok(&buf, w, h) {
+            self.save_png(buf, w, h, (full, bt709, rotate, mirror), name);
+        } else {
             self.toast("Ainda sem imagem para salvar");
-            return;
         }
+    }
+
+    fn save_png(&mut self, i420: Vec<u8>, w: usize, h: usize, (full, bt709, rotate, mirror): (bool, bool, u8, bool), name: String) {
         let dir = self.cfg.snapshot_dir.clone();
         let tx = self.bg_tx.clone();
         let safe: String = name.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
@@ -783,7 +849,17 @@ impl App {
         std::thread::spawn(move || {
             let r = (|| -> Result<PathBuf, String> {
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                let img = image::RgbImage::from_raw(w as u32, h as u32, rgb).ok_or("imagem inválida")?;
+                let rgb = video::i420_to_rgb(&i420, w, h, full, bt709);
+                let mut img = image::RgbImage::from_raw(w as u32, h as u32, rgb).ok_or("imagem inválida")?;
+                if mirror {
+                    image::imageops::flip_horizontal_in_place(&mut img);
+                }
+                img = match rotate % 4 {
+                    1 => image::imageops::rotate90(&img),
+                    2 => image::imageops::rotate180(&img),
+                    3 => image::imageops::rotate270(&img),
+                    _ => img,
+                };
                 img.save(&file).map_err(|e| e.to_string())?;
                 Ok(file)
             })();
@@ -977,7 +1053,9 @@ impl App {
             sens: 0.0,
         };
         self.player.audio = None;
-        self.player.handle = Some(video::start(spec, ctx.clone()));
+        let h = video::start(spec, ctx.clone());
+        self.player.last_src = Some(h.shared.clone());
+        self.player.handle = Some(h);
         if self.cfg.audio_playback && (self.player.speed - 1.0).abs() < 0.01 {
             let src = AudioSource::File { path, offset };
             self.player.audio = Some(audio::start(self.cfg.ffmpeg.clone(), src, self.cfg.audio_volume, ctx.clone()));
@@ -1012,6 +1090,7 @@ impl App {
 
     pub fn stop_player(&mut self) {
         self.player.handle = None;
+        self.player.last_src = None;
         self.player.audio = None;
         self.player.cur = None;
         self.player.base = 0.0;
@@ -1022,11 +1101,14 @@ impl App {
         let mut ended = false;
         if let Some(h) = &self.player.handle {
             let inner = h.shared.inner.lock().unwrap();
-            if inner.seq != self.player.tex_seq && inner.rgb.len() == inner.w * inner.h * 3 && !inner.rgb.is_empty() {
-                let img = egui::ColorImage::from_rgb([inner.w, inner.h], &inner.rgb);
-                match &mut self.player.tex {
-                    Some(t) => t.set(img, TextureOptions::LINEAR),
-                    None => self.player.tex = Some(ctx.load_texture("player", img, TextureOptions::LINEAR)),
+            if inner.seq != self.player.tex_seq && inner.seq > 0 && i420_len_ok(&inner.buf, inner.w, inner.h) {
+                if !crate::gpu::available() {
+                    let rgb = video::i420_to_rgb(&inner.buf, inner.w, inner.h, inner.full_range, inner.bt709);
+                    let img = egui::ColorImage::from_rgb([inner.w, inner.h], &rgb);
+                    match &mut self.player.tex {
+                        Some(t) => t.set(img, TextureOptions::LINEAR),
+                        None => self.player.tex = Some(ctx.load_texture("player", img, TextureOptions::LINEAR)),
+                    }
                 }
                 self.player.tex_seq = inner.seq;
                 self.player.res = [inner.w, inner.h];

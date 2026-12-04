@@ -172,16 +172,13 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
                     }
                 }
                 if ui.add(egui::Button::new("📷  Foto").min_size(vec2(0.0, 30.0))).clicked() {
-                    let data = app.player.handle.as_ref().map(|h| {
-                        let i = h.shared.inner.lock().unwrap();
-                        (i.rgb.clone(), i.w, i.h)
-                    });
-                    match data {
-                        Some((rgb, w, h)) => {
+                    match app.player.last_src.clone() {
+                        Some(src) if app.player.tex_seq > 0 => {
                             let name = app.player.cam.map(|c| app.cfg.channel_name(c)).unwrap_or_default();
-                            app.save_png(rgb, w, h, format!("{name}_gravacao"));
+                            let ch = app.player.cam.map(|c| app.cfg.chan(c)).unwrap_or_default();
+                            app.save_frame(&src, format!("{name}_gravacao"), ch.rotate, ch.mirror);
                         }
-                        None => app.toast("Reproduza um trecho para tirar a foto"),
+                        _ => app.toast("Reproduza um trecho para tirar a foto"),
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -200,15 +197,24 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
         ui.allocate_rect(rect, Sense::hover());
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 8.0, p.video_bg);
-        let has_frame = app.player.tex.is_some() && app.player.cur.is_some();
-        if let (true, Some(t)) = (has_frame, &app.player.tex) {
-            let aspect = app.player.res[0] as f32 / app.player.res[1].max(1) as f32;
+        let has_frame = app.player.tex_seq > 0 && app.player.cur.is_some() && app.player.last_src.is_some();
+        if has_frame {
+            let ch = app.player.cam.map(|c| app.cfg.chan(c)).unwrap_or_default();
+            let (rw, rh) = (app.player.res[0] as f32, app.player.res[1].max(1) as f32);
+            let aspect = if ch.rotate % 2 == 1 { rh / rw } else { rw / rh };
             let img = if rect.width() / rect.height() > aspect {
                 Rect::from_center_size(rect.center(), vec2(rect.height() * aspect, rect.height()))
             } else {
                 Rect::from_center_size(rect.center(), vec2(rect.width(), rect.width() / aspect))
             };
-            painter.image(t.id(), img, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            let opts = crate::gpu::DrawOpts { rotate: ch.rotate, mirror: ch.mirror, ..Default::default() };
+            match (&app.player.last_src, &app.player.tex) {
+                (Some(src), _) if crate::gpu::available() => crate::gpu::paint(&painter, img, src, opts),
+                (_, Some(t)) => {
+                    painter.image(t.id(), img, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                }
+                _ => {}
+            }
             if app.player.paused {
                 painter.rect_filled(Rect::from_center_size(rect.center(), vec2(70.0, 70.0)), 35.0, Color32::from_black_alpha(140));
                 painter.text(rect.center(), Align2::CENTER_CENTER, "⏸", FontId::proportional(30.0), Color32::WHITE);

@@ -711,6 +711,15 @@ pub fn res_label(h: usize) -> String {
     }
 }
 
+/// Desenha um quadro: na GPU, ou pela textura RGB no modo de compatibilidade.
+pub fn draw_frame(painter: &egui::Painter, rect: Rect, v: &crate::app::TileView, o: crate::gpu::DrawOpts) {
+    if crate::gpu::available() {
+        crate::gpu::paint(painter, rect, &v.src, o);
+    } else if let Some(t) = v.tex {
+        painter.image(t, rect, o.uv, Color32::from_white_alpha((o.alpha * 255.0) as u8));
+    }
+}
+
 fn shadow_text(painter: &egui::Painter, pos: Pos2, anchor: Align2, text: &str, font: FontId, col: Color32) -> Rect {
     painter.text(pos + vec2(1.0, 1.0), anchor, text, font.clone(), Color32::from_black_alpha(160));
     painter.text(pos, anchor, text, font, col)
@@ -725,31 +734,44 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 6.0, p.video_bg);
 
+    let chcfg = cam.map(|c| app.cfg.chan(c)).unwrap_or_default();
     let mut view = None;
     if let Some(c) = cam {
-        if let Some(key) = app.touch_stream(&ctx, c, main) {
+        let px = if chcfg.rotate % 2 == 1 { rect.width() } else { rect.height() } * ctx.pixels_per_point();
+        let cap = app.want_cap(i, px);
+        app.tile_cap[i.min(15)] = cap;
+        if let Some(key) = app.touch_stream(&ctx, c, main, cap) {
             view = app.view(&ctx, &key);
+            // trocando de resolução/qualidade: mostra o fluxo antigo até o novo ter imagem
+            if view.as_ref().map(|v| !v.has_frame).unwrap_or(false) {
+                if let Some(old) = app.fallback_view(&ctx, c, &key) {
+                    view = Some(old);
+                }
+            }
         }
     }
 
     match (&cam, &view) {
         (Some(c), Some(v)) => {
-            if let Some(tex) = v.tex {
-                let (img, base) = image_geom(app.cfg.fill_tiles, rect, v.res);
+            // resolução como aparece na tela (girada)
+            let disp = if chcfg.rotate % 2 == 1 { [v.res[1], v.res[0]] } else { v.res };
+            let opts = crate::gpu::DrawOpts { rotate: chcfg.rotate, mirror: chcfg.mirror, ..Default::default() };
+            if v.has_frame {
+                let (img, base) = image_geom(app.cfg.fill_tiles, rect, disp);
                 let dz = update_zoom(app, ui, &resp, i, *c, img, base);
                 let uv = match dz {
                     Some(z) => zoom_window(base, z),
                     None => base,
                 };
-                painter.image(tex, img, uv, Color32::WHITE);
+                draw_frame(&painter, img, v, crate::gpu::DrawOpts { uv, ..opts });
                 if let Some(z) = dz {
                     // minimapa mostrando a região ampliada
                     if rect.width() > 220.0 && rect.height() > 150.0 {
                         let mw = (rect.width() * 0.2).clamp(80.0, 160.0);
-                        let aspect = v.res[0] as f32 / v.res[1].max(1) as f32;
+                        let aspect = disp[0] as f32 / disp[1].max(1) as f32;
                         let mini = Rect::from_min_size(pos2(rect.right() - mw - 10.0, rect.top() + 36.0), vec2(mw, mw / aspect));
                         painter.rect_filled(mini.expand(2.0), 4.0, Color32::from_black_alpha(160));
-                        painter.image(tex, mini, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_white_alpha(200));
+                        draw_frame(&painter, mini, v, crate::gpu::DrawOpts { alpha: 0.8, ..opts });
                         let w = Rect::from_min_max(
                             mini.min + uv.min.to_vec2() * mini.size(),
                             mini.min + uv.max.to_vec2() * mini.size(),
@@ -765,13 +787,13 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
                 }
             }
             match &v.status {
-                Status::Connecting if v.tex.is_none() => {
+                Status::Connecting if !v.has_frame => {
                     let sp = Rect::from_center_size(rect.center() - vec2(0.0, 10.0), vec2(26.0, 26.0));
                     egui::Spinner::new().size(26.0).color(p.accent).paint_at(ui, sp);
                     painter.text(rect.center() + vec2(0.0, 20.0), Align2::CENTER_CENTER, "Conectando…", FontId::proportional(13.0), p.dim);
                 }
                 Status::Error(e) => {
-                    painter.rect_filled(rect, 6.0, Color32::from_black_alpha(if v.tex.is_some() { 150 } else { 0 }));
+                    painter.rect_filled(rect, 6.0, Color32::from_black_alpha(if v.has_frame { 150 } else { 0 }));
                     painter.text(rect.center() - vec2(0.0, 18.0), Align2::CENTER_CENTER, "⚠", FontId::proportional(24.0), p.warn);
                     let g = painter.layout(e.clone(), FontId::proportional(13.0), Color32::from_gray(220), rect.width() - 30.0);
                     let w = g.size().x;

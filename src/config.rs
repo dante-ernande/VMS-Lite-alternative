@@ -26,6 +26,20 @@ pub const RTSP_PRESETS: &[(&str, &str)] = &[
     ("Genérico ONVIF", "/onvif{ch}"),
 ];
 
+/// Ajustes de um canal (câmera) de um dispositivo.
+#[derive(Clone, Serialize, Deserialize, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct ChanCfg {
+    /// Nome próprio do canal (vazio = nome automático).
+    pub name: String,
+    /// Rotação em quartos de volta no sentido horário (0..=3).
+    pub rotate: u8,
+    /// Espelhar horizontalmente.
+    pub mirror: bool,
+    /// 0 = automática, 1 = sempre principal, 2 = sempre leve.
+    pub quality: u8,
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Device {
@@ -40,6 +54,8 @@ pub struct Device {
     pub channels: u8,
     pub path_template: String,
     pub group: String,
+    /// Ajustes por canal (índice 0 = canal 1).
+    pub chans: Vec<ChanCfg>,
 }
 
 impl Default for Device {
@@ -56,6 +72,7 @@ impl Default for Device {
             channels: 1,
             path_template: RTSP_PRESETS[0].1.into(),
             group: "Casa".into(),
+            chans: Vec::new(),
         }
     }
 }
@@ -99,7 +116,23 @@ impl Device {
         }
     }
 
+    pub fn chan(&self, ch: u8) -> ChanCfg {
+        self.chans.get(ch.saturating_sub(1) as usize).cloned().unwrap_or_default()
+    }
+
+    pub fn chan_mut(&mut self, ch: u8) -> &mut ChanCfg {
+        let i = ch.saturating_sub(1) as usize;
+        if self.chans.len() <= i {
+            self.chans.resize(i + 1, ChanCfg::default());
+        }
+        &mut self.chans[i]
+    }
+
     pub fn channel_name(&self, ch: u8) -> String {
+        let custom = self.chan(ch).name.trim().to_string();
+        if !custom.is_empty() {
+            return custom;
+        }
         if self.channels <= 1 {
             self.name.clone()
         } else {
@@ -153,6 +186,16 @@ pub struct Config {
     pub audio_auto: bool,
     /// Toca o som das gravações (na velocidade 1×).
     pub audio_playback: bool,
+    /// Nos layouts com 6+ telas, decodifica no tamanho da tela.
+    pub adaptive_res: bool,
+    /// Idioma da interface: "pt", "en" ou "es".
+    pub lang: String,
+    /// Fechar a janela esconde o app na bandeja (continua gravando).
+    pub tray: bool,
+    /// Iniciar com o Windows (minimizado na bandeja).
+    pub autostart: bool,
+    /// Visualizações abertas em janelas separadas (reabertas ao iniciar).
+    pub popouts: Vec<usize>,
     pub tour_seconds: u32,
     pub motion_enabled: bool,
     pub motion_sensitivity: f32,
@@ -206,6 +249,11 @@ impl Default for Config {
             audio_volume: 0.8,
             audio_auto: true,
             audio_playback: true,
+            adaptive_res: true,
+            lang: "pt".into(),
+            tray: true,
+            autostart: false,
+            popouts: Vec::new(),
             tour_seconds: 10,
             motion_enabled: true,
             motion_sensitivity: 0.6,
@@ -292,6 +340,14 @@ impl Config {
             }
         }
         v
+    }
+
+    pub fn chan(&self, c: ChannelRef) -> ChanCfg {
+        self.device(c.device).map(|d| d.chan(c.ch)).unwrap_or_default()
+    }
+
+    pub fn chan_mut(&mut self, c: ChannelRef) -> Option<&mut ChanCfg> {
+        self.devices.iter_mut().find(|d| d.id == c.device).map(|d| d.chan_mut(c.ch))
     }
 
     pub fn cam_dir(&self, c: ChannelRef) -> PathBuf {

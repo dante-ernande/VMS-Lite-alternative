@@ -17,10 +17,16 @@ pub enum Status {
     Ended,
 }
 
+/// Um quadro em YUV 4:2:0 planar (I420): plano Y (w×h), depois U e V
+/// (⌈w/2⌉×⌈h/2⌉ cada). A conversão para RGB é feita na GPU (`gpu.rs`).
 pub struct Inner {
-    pub rgb: Vec<u8>,
+    pub buf: Vec<u8>,
     pub w: usize,
     pub h: usize,
+    /// Faixa de cor completa (0–255, "pc"/JPEG) em vez da limitada (16–235).
+    pub full_range: bool,
+    /// Matriz de cor BT.709 (HD) em vez de BT.601 (SD).
+    pub bt709: bool,
     pub seq: u64,
     pub status: Status,
     pub fps: f32,
@@ -86,9 +92,11 @@ pub fn hidden(cmd: &mut Command) -> &mut Command {
 pub fn start(spec: Spec, ctx: egui::Context) -> Handle {
     let shared = Arc::new(Shared {
         inner: Mutex::new(Inner {
-            rgb: Vec::new(),
+            buf: Vec::new(),
             w: spec.w,
             h: spec.h,
+            full_range: false,
+            bt709: spec.h >= 720,
             seq: 0,
             status: Status::Connecting,
             fps: 0.0,
@@ -150,6 +158,33 @@ pub fn redact(s: &str) -> String {
     out
 }
 
+/// Formato de saída anunciado pelo ffmpeg.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OutFmt {
+    pub w: usize,
+    pub h: usize,
+    pub full_range: bool,
+    pub bt709: bool,
+}
+
+/// Lê "yuv420p(pc, bt709, progressive), 2560x1440" de uma linha de fluxo do ffmpeg.
+fn parse_fmt(line: &str) -> Option<OutFmt> {
+    let (w, h) = parse_dims(line)?;
+    let v = &line[line.find("Video:")? + 6..];
+    let props = v.find('(').and_then(|a| v[a..].find(')').map(|b| &v[a + 1..a + b])).unwrap_or("");
+    let full_range = props.split(',').any(|p| p.trim() == "pc") || v.contains("yuvj");
+    let bt709 = if props.contains("bt709") {
+        true
+    } else if props.contains("bt470bg") || props.contains("smpte170m") || props.contains("bt601") {
+        false
+    } else {
+        // sem marcação: mesma convenção do ffmpeg/swscale (BT.601), assim as
+        // cores ficam iguais às da conversão feita pelo próprio ffmpeg
+        false
+    };
+    Some(OutFmt { w, h, full_range, bt709 })
+}
+
 /// Extrai "LxA" de uma linha de fluxo do ffmpeg ("Stream #0:0: Video: ..., 2560x1440 ...").
 fn parse_dims(line: &str) -> Option<(usize, usize)> {
     let v = &line[line.find("Video:")? + 6..];
@@ -164,6 +199,67 @@ fn parse_dims(line: &str) -> Option<(usize, usize)> {
         }
     }
     None
+}
+
+/// Tamanho em bytes de um quadro I420.
+pub fn i420_len(w: usize, h: usize) -> usize {
+    w * h + 2 * w.div_ceil(2) * h.div_ceil(2)
+}
+
+/// RGB → I420 (BT.709, faixa limitada). Usado só nas câmeras de demonstração.
+fn rgb_to_i420(rgb: &[u8], w: usize, h: usize, out: &mut [u8]) {
+    let (cw, chh) = (w.div_ceil(2), h.div_ceil(2));
+    let (yp, rest) = out.split_at_mut(w * h);
+    let (up, vp) = rest.split_at_mut(cw * chh);
+    for (i, px) in rgb.chunks_exact(3).enumerate().take(w * h) {
+        let (r, g, b) = (px[0] as f32, px[1] as f32, px[2] as f32);
+        yp[i] = (16.0 + 0.1826 * r + 0.6142 * g + 0.0620 * b) as u8;
+    }
+    for cy in 0..chh {
+        for cx in 0..cw {
+            let (x, y) = ((cx * 2).min(w - 1), (cy * 2).min(h - 1));
+            let p = (y * w + x) * 3;
+            let (r, g, b) = (rgb[p] as f32, rgb[p + 1] as f32, rgb[p + 2] as f32);
+            up[cy * cw + cx] = (128.0 - 0.1006 * r - 0.3386 * g + 0.4392 * b).clamp(0.0, 255.0) as u8;
+            vp[cy * cw + cx] = (128.0 + 0.4392 * r - 0.3989 * g - 0.0403 * b).clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// I420 → RGB24 na CPU (fotos). O vídeo na tela é convertido na GPU.
+pub fn i420_to_rgb(buf: &[u8], w: usize, h: usize, full_range: bool, bt709: bool) -> Vec<u8> {
+    let (cw, chh) = (w.div_ceil(2), h.div_ceil(2));
+    if buf.len() < i420_len(w, h) {
+        return Vec::new();
+    }
+    let (yp, rest) = buf.split_at(w * h);
+    let (up, vp) = rest.split_at(cw * chh);
+    let (kr, kb) = if bt709 { (0.2126f32, 0.0722f32) } else { (0.299, 0.114) };
+    let kg = 1.0 - kr - kb;
+    let mut out = vec![0u8; w * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            let c = (y / 2) * cw + x / 2;
+            let (mut yy, mut u, mut v) = (yp[y * w + x] as f32, up[c] as f32 - 128.0, vp[c] as f32 - 128.0);
+            if full_range {
+                yy /= 255.0;
+                u /= 255.0;
+                v /= 255.0;
+            } else {
+                yy = (yy - 16.0) / 219.0;
+                u /= 224.0;
+                v /= 224.0;
+            }
+            let r = yy + 2.0 * (1.0 - kr) * v;
+            let b = yy + 2.0 * (1.0 - kb) * u;
+            let g = (yy - kr * r - kb * b) / kg;
+            let p = (y * w + x) * 3;
+            out[p] = (r * 255.0).round().clamp(0.0, 255.0) as u8;
+            out[p + 1] = (g * 255.0).round().clamp(0.0, 255.0) as u8;
+            out[p + 2] = (b * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    out
 }
 
 fn sleep_unless_stopped(sh: &Shared, d: Duration) {
@@ -210,7 +306,7 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
         if let Some(f) = vf(spec) {
             cmd.args(["-vf", &f]);
         }
-        cmd.args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
+        cmd.args(["-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"]);
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         hidden(&mut cmd);
         let mut child = match cmd.spawn() {
@@ -239,7 +335,7 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
             return;
         }
         let last_err = Arc::new(Mutex::new(String::new()));
-        let (dims_tx, dims_rx) = mpsc::channel::<(usize, usize)>();
+        let (dims_tx, dims_rx) = mpsc::channel::<OutFmt>();
         if let Some(se) = stderr {
             let le = last_err.clone();
             std::thread::spawn(move || {
@@ -258,7 +354,7 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
                     if l.contains("Output #0") {
                         in_output = true;
                     } else if in_output && !sent && l.contains("Video:") {
-                        if let Some(d) = parse_dims(l) {
+                        if let Some(d) = parse_fmt(l) {
                             let _ = dims_tx.send(d);
                             sent = true;
                         }
@@ -281,8 +377,12 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
                     Err(_) => {}
                 }
             };
-            if let Some((w, h)) = dims {
-                got = read_frames(sh, w, h, out, ctx);
+            if let Some(f) = dims {
+                if let Ok(mut i) = sh.inner.lock() {
+                    i.full_range = f.full_range;
+                    i.bt709 = f.bt709;
+                }
+                got = read_frames(sh, f.w, f.h, out, ctx);
             }
         }
         if let Some(mut c) = sh.child.lock().unwrap().take() {
@@ -347,16 +447,16 @@ impl Motion {
         Self { prev: Vec::new(), cur: vec![0; MW * MH] }
     }
     /// Retorna a fração da imagem que mudou (0..1).
-    fn feed(&mut self, rgb: &[u8], w: usize, h: usize, sens: f32) -> f32 {
+    /// `y` = plano de luminância (w×h).
+    fn feed(&mut self, y: &[u8], w: usize, h: usize, sens: f32) -> f32 {
         for my in 0..MH {
             for mx in 0..MW {
                 let mut acc = 0u32;
                 for (oy, ox) in [(1usize, 1usize), (1, 3), (3, 1), (3, 3)] {
                     let x = (mx * 4 + ox) * w / (MW * 4);
-                    let y = (my * 4 + oy) * h / (MH * 4);
-                    let p = (y * w + x) * 3;
-                    if p + 2 < rgb.len() {
-                        acc += (rgb[p] as u32 * 3 + rgb[p + 1] as u32 * 6 + rgb[p + 2] as u32) / 10;
+                    let yy = (my * 4 + oy) * h / (MH * 4);
+                    if let Some(v) = y.get(yy * w + x) {
+                        acc += *v as u32;
                     }
                 }
                 self.cur[my * MW + mx] = (acc / 4) as u8;
@@ -385,7 +485,7 @@ fn publish(sh: &Shared, buf: &mut Vec<u8>, motion: &mut Motion, fpsc: &mut (Inst
     let sens = f32::from_bits(sh.sens.load(Ordering::Relaxed));
     let level = if sens > 0.0 && seq % 2 == 0 { motion.feed(buf, w, h, sens) } else { -1.0 };
     let mut i = sh.inner.lock().unwrap();
-    std::mem::swap(&mut i.rgb, buf);
+    std::mem::swap(&mut i.buf, buf);
     i.w = w;
     i.h = h;
     i.seq = seq;
@@ -405,7 +505,7 @@ fn publish(sh: &Shared, buf: &mut Vec<u8>, motion: &mut Motion, fpsc: &mut (Inst
 }
 
 fn read_frames(sh: &Shared, w: usize, h: usize, out: impl Read, ctx: &egui::Context) -> u64 {
-    let size = w * h * 3;
+    let size = i420_len(w, h);
     let mut r = BufReader::with_capacity(size.min(1 << 20), out);
     let mut buf = vec![0u8; size];
     let mut motion = Motion::new();
@@ -597,7 +697,8 @@ fn demo_frame(buf: &mut [u8], w: usize, h: usize, ch: u8, t: f32, pan: f32, tilt
 
 fn demo_loop(sh: &Arc<Shared>, spec: &Spec, ch: u8, ctx: &egui::Context) {
     let (w, h) = (spec.w, spec.h);
-    let mut buf = vec![0u8; w * h * 3];
+    let mut rgb = vec![0u8; w * h * 3];
+    let mut buf = vec![0u8; i420_len(w, h)];
     let mut motion = Motion::new();
     let mut fpsc = (Instant::now(), 0u32);
     let t0 = Instant::now();
@@ -614,10 +715,11 @@ fn demo_loop(sh: &Arc<Shared>, spec: &Spec, ch: u8, ctx: &egui::Context) {
         pan = (pan + v[0] * step * 0.8).clamp(-1.5, 1.5);
         tilt = (tilt - v[1] * step * 0.3).clamp(-0.3, 0.3);
         zoom = (zoom + v[2] * step * 0.8).clamp(0.0, 2.0);
-        if buf.len() != w * h * 3 {
-            buf.resize(w * h * 3, 0);
+        if buf.len() != i420_len(w, h) {
+            buf.resize(i420_len(w, h), 0);
         }
-        demo_frame(&mut buf, w, h, ch, t0.elapsed().as_secs_f32(), pan, tilt, zoom);
+        demo_frame(&mut rgb, w, h, ch, t0.elapsed().as_secs_f32(), pan, tilt, zoom);
+        rgb_to_i420(&rgb, w, h, &mut buf);
         seq += 1;
         publish(sh, &mut buf, &mut motion, &mut fpsc, seq, w, h);
         ctx.request_repaint();
@@ -784,7 +886,26 @@ mod tests {
     fn le_resolucao_da_saida() {
         let l = "[info]   Stream #0:0: Video: rawvideo (RGB[24] / 0x18424752), rgb24(pc, gbr/unknown/unknown, progressive), 2560x1440 [SAR 1:1 DAR 16:9], q=2-31, 25 fps";
         assert_eq!(parse_dims(l), Some((2560, 1440)));
+        let l = "[info]   Stream #0:0: Video: rawvideo (I420 / 0x30323449), yuv420p(pc, bt709, progressive), 1920x1080, q=2-31";
+        assert_eq!(parse_fmt(l), Some(OutFmt { w: 1920, h: 1080, full_range: true, bt709: true }));
+        let l = "[info]   Stream #0:0: Video: rawvideo (I420 / 0x30323449), yuv420p(tv, progressive), 704x576, q=2-31";
+        assert_eq!(parse_fmt(l), Some(OutFmt { w: 704, h: 576, full_range: false, bt709: false }));
         assert_eq!(parse_dims("[info] Output #0, rawvideo, to 'pipe:1':"), None);
+    }
+
+    #[test]
+    fn conversao_de_cor_ida_e_volta() {
+        let (w, h) = (4, 2);
+        let rgb: Vec<u8> = [[200u8, 30, 40], [10, 220, 50], [90, 90, 240], [128, 128, 128]].iter().flat_map(|p| [*p, *p]).flatten().collect();
+        let mut buf = vec![0u8; i420_len(w, h)];
+        rgb_to_i420(&rgb, w, h, &mut buf);
+        let back = i420_to_rgb(&buf, w, h, false, true);
+        // cinza volta quase igual (crominância ~zero)
+        let p = (1 * w + 3) * 3;
+        for k in 0..3 {
+            assert!((back[p + k] as i32 - 128).abs() <= 3, "{:?}", &back[p..p + 3]);
+        }
+        assert_eq!(i420_len(5, 3), 15 + 2 * 3 * 2);
     }
 
     #[test]
@@ -796,4 +917,5 @@ mod tests {
         assert_eq!(vf(&s).unwrap(), "fps=15,scale=-2:'min(ih,1080)':flags=bilinear");
     }
 }
+
 

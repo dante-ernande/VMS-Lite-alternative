@@ -3,6 +3,7 @@
 
 mod app;
 mod audio;
+mod gpu;
 mod config;
 mod onvif;
 mod pages;
