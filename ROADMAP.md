@@ -1,7 +1,29 @@
 # Roadmap — VMS Lite
 
-Planejamento do que vem depois da versão 1.1. A ordem dentro de cada fase é a prioridade sugerida.
-Legenda: 🔴 importante · 🟡 médio · 🟢 desejável · ✅ feito
+Planejamento do que vem depois da versão 1.2. A ordem dentro de cada fase é a prioridade sugerida.
+Legenda: 🔴 importante · 🟡 médio · 🟢 desejável · ✅ feito · ⏸ adiado
+
+---
+
+## ✅ Versão 1.2 (feito) — a Fase 3 inteira
+
+**Desempenho**
+- ✅ **Conversão de cor na GPU**: o ffmpeg entrega YUV 4:2:0 (metade dos bytes do RGB) e um shader converte na placa de vídeo, respeitando faixa (TV/PC) e matriz (BT.601/BT.709). Giro e espelhamento também são feitos no shader. Sem OpenGL compatível, volta sozinho para a conversão na CPU
+- ✅ **Resolução adaptativa**: com 6 telas ou mais, cada tela recebe só a resolução que cabe nela (720p/1080p/1440p/2160p); ao ampliar ou dar zoom volta à nativa, sem tela preta na troca
+- ✅ **CPU e memória por câmera**: painel de desempenho (clique no indicador "ao vivo · qps") com o consumo de cada processo de vídeo, som e gravação
+- ⏸ Decodificação direto na GPU (D3D11VA) sem cópia — **adiado**, ver abaixo
+
+**Interface**
+- ✅ Ajustes por câmera: nome por canal, girar 90°/180°/270°, espelhar e qualidade padrão (menu da tela e formulário do dispositivo)
+- ✅ Reordenar dispositivos na lista arrastando (soltar em outro grupo muda o grupo)
+- ✅ Janela de atalhos (`F1` ou botão `?`)
+- ✅ **Vários monitores**: cada visualização pode abrir em uma janela própria, com tela cheia e ampliar; as janelas voltam abertas ao reiniciar
+- ✅ Bandeja do sistema: fechar a janela mantém o app gravando; **iniciar com o Windows** (já minimizado)
+- ✅ **Idiomas**: português, inglês e espanhol (troca na hora, em Configurações)
+- ✅ Ícone do app na janela e na bandeja
+
+### Por que o D3D11VA ficou para depois
+Hoje cada câmera é decodificada por um processo `ffmpeg` separado, que entrega os quadros por um *pipe*. Isso isola falhas (uma câmera travada não derruba o app) e já usa a placa de vídeo para decodificar (`-hwaccel auto`). Mostrar o quadro **sem nenhuma cópia** exigiria decodificar dentro do próprio app (bibliotecas do FFmpeg ligadas ao programa) e compartilhar a textura D3D11 com o OpenGL (`WGL_NV_DX_interop`) — uma mudança grande de arquitetura, com ganho pequeno depois da conversão de cor na GPU. Fica como pesquisa para uma versão futura.
 
 ---
 
@@ -20,10 +42,10 @@ Legenda: 🔴 importante · 🟡 médio · 🟢 desejável · ✅ feito
 ## Fase 1 — Base sólida (curto prazo)
 
 ### 🔴 Projeto e distribuição
-- [ ] **Colocar o projeto no git** (hoje a pasta não é um repositório) e publicar no GitHub indicado no `Cargo.toml`
+- ✅ Projeto no git e publicado no GitHub
 - [ ] **CI no GitHub Actions**: `cargo build`, `cargo test`, `cargo clippy` a cada push; gerar o `.exe` como artefato
 - [ ] **Instalador** (MSI ou Inno Setup) com o ffmpeg incluso, atalho no menu Iniciar e desinstalador
-- [ ] **Ícone do app** no `.exe` e na janela
+- [ ] **Ícone do app** embutido no `.exe` (na janela e na bandeja já existe)
 - [ ] Publicar no **winget** (`winget install VMSLite`)
 
 ### 🔴 Segurança
@@ -67,21 +89,12 @@ Legenda: 🔴 importante · 🟡 médio · 🟢 desejável · ✅ feito
 
 ---
 
-## Fase 3 — Desempenho e experiência (médio/longo prazo)
+## Fase 3 — Desempenho e experiência ✅ (entregue na versão 1.2)
 
-### 🟡 Desempenho
-- [ ] **Conversão de cor na GPU**: receber YUV do ffmpeg e converter em shader (hoje é RGB → RGBA na CPU, pesado com várias câmeras em 2K/4K)
-- [ ] Resolução adaptativa: decodificar no tamanho da tela quando há muitas câmeras abertas e voltar à nativa ao ampliar/usar zoom
-- [ ] Decodificação direto na GPU (D3D11VA) sem cópia para a memória
-- [ ] Medir e exibir uso de CPU/GPU por câmera
-
-### 🟢 Interface
-- [ ] Configurações por câmera (nome por canal, girar/espelhar imagem, qualidade)
-- [ ] Reordenar câmeras na lista arrastando
-- [ ] Janela de ajuda com os atalhos (`F1`)
-- [ ] **Vários monitores**: abrir uma visualização em outra janela
-- [ ] Minimizar para a bandeja e iniciar com o Windows
-- [ ] Idiomas: inglês e espanhol
+Restou desta fase:
+- ⏸ Decodificação direto na GPU (D3D11VA) sem cópia — ver "Por que o D3D11VA ficou para depois"
+- [ ] Uso da **GPU** por câmera no painel de desempenho (hoje mostra CPU e memória)
+- [ ] Mais idiomas (a tabela `src/i18n.tsv` aceita novas colunas com pouca mudança no código)
 
 ---
 
@@ -95,7 +108,8 @@ Legenda: 🔴 importante · 🟡 médio · 🟢 desejável · ✅ feito
 
 ## Dívida técnica
 
-- [ ] `app.rs` e `live.rs` estão grandes (~1.200 linhas): separar mosaico, painel PTZ, gravação e som em módulos
+- [ ] `app.rs` e `live.rs` estão grandes (~1.500 linhas): separar mosaico, painel PTZ, gravação e som em módulos (o painel de desempenho, a ajuda e as janelas separadas já foram para `panels.rs`)
+- [ ] Testar a bandeja, as janelas separadas e a resolução adaptativa com câmeras RTSP reais (validados até aqui com as câmeras de demonstração)
 - [ ] A página de Configurações serializa a configuração inteira duas vezes por quadro só para detectar mudanças — trocar por comparação de campos ou flag de alteração
 - [ ] Mais testes: layouts, montagem de URLs RTSP, varredura de gravações, ONVIF (com respostas gravadas)
 - [ ] Rodar `cargo clippy` no CI e corrigir avisos
