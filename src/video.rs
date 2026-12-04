@@ -171,7 +171,15 @@ pub struct OutFmt {
 fn parse_fmt(line: &str) -> Option<OutFmt> {
     let (w, h) = parse_dims(line)?;
     let v = &line[line.find("Video:")? + 6..];
-    let props = v.find('(').and_then(|a| v[a..].find(')').map(|b| &v[a + 1..a + b])).unwrap_or("");
+    // junta o conteúdo de todos os parênteses: "(I420 / …)", "(pc, bt709, …)"
+    let mut props = String::new();
+    let mut rest = v;
+    while let Some(a) = rest.find('(') {
+        let Some(b) = rest[a..].find(')') else { break };
+        props.push_str(&rest[a + 1..a + b]);
+        props.push(',');
+        rest = &rest[a + b + 1..];
+    }
     let full_range = props.split(',').any(|p| p.trim() == "pc") || v.contains("yuvj");
     let bt709 = if props.contains("bt709") {
         true
@@ -895,15 +903,18 @@ mod tests {
 
     #[test]
     fn conversao_de_cor_ida_e_volta() {
+        // dois blocos 2×2: vermelho à esquerda, cinza à direita
         let (w, h) = (4, 2);
-        let rgb: Vec<u8> = [[200u8, 30, 40], [10, 220, 50], [90, 90, 240], [128, 128, 128]].iter().flat_map(|p| [*p, *p]).flatten().collect();
+        let (red, gray) = ([200u8, 30, 40], [128u8, 128, 128]);
+        let rgb: Vec<u8> = [red, red, gray, gray, red, red, gray, gray].concat();
         let mut buf = vec![0u8; i420_len(w, h)];
         rgb_to_i420(&rgb, w, h, &mut buf);
         let back = i420_to_rgb(&buf, w, h, false, true);
-        // cinza volta quase igual (crominância ~zero)
-        let p = (1 * w + 3) * 3;
-        for k in 0..3 {
-            assert!((back[p + k] as i32 - 128).abs() <= 3, "{:?}", &back[p..p + 3]);
+        for (x, y, want) in [(3usize, 1usize, gray), (0, 0, red)] {
+            let p = (y * w + x) * 3;
+            for k in 0..3 {
+                assert!((back[p + k] as i32 - want[k] as i32).abs() <= 3, "{:?} ≠ {want:?}", &back[p..p + 3]);
+            }
         }
         assert_eq!(i420_len(5, 3), 15 + 2 * 3 * 2);
     }
