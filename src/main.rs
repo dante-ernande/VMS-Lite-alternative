@@ -7,6 +7,8 @@ mod gpu;
 mod config;
 mod onvif;
 mod pages;
+mod panels;
+mod perf;
 mod theme;
 mod live;
 mod video;

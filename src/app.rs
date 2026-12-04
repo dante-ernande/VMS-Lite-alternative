@@ -74,6 +74,9 @@ pub struct LiveStream {
     pub last_status: Status,
     pub motion_seen: Option<Instant>,
     pub main: bool,
+    /// Uso de CPU / memória do ffmpeg deste fluxo.
+    pub cpu: crate::perf::CpuMeter,
+    pub mem_mb: f32,
 }
 
 /// Zoom digital de uma tela: fator e centro (em coordenadas da imagem, 0..1).
@@ -215,6 +218,20 @@ pub struct App {
     pub audio_is_auto: bool,
     /// Câmera em destaque no último quadro (tela única ou ampliada).
     pub last_focus: Option<ChannelRef>,
+    /// Medições de desempenho (atualizadas 1×/s).
+    pub perf: Perf,
+    /// Janelas auxiliares.
+    pub show_perf: bool,
+    pub show_help: bool,
+}
+
+#[derive(Default)]
+pub struct Perf {
+    pub last: Option<Instant>,
+    pub app: crate::perf::CpuMeter,
+    pub app_mem: f32,
+    pub audio: crate::perf::CpuMeter,
+    pub rec: HashMap<ChannelRef, crate::perf::CpuMeter>,
 }
 
 /// Identificadores de layout exibidos na barra inferior.
@@ -372,6 +389,9 @@ impl App {
             audio_want: None,
             audio_is_auto: false,
             last_focus: None,
+            perf: Perf::default(),
+            show_perf: false,
+            show_help: false,
             cfg,
         };
         app.cfg.normalize();
@@ -606,7 +626,18 @@ impl App {
             let handle = video::start(spec, ctx.clone());
             self.streams.insert(
                 key.clone(),
-                LiveStream { handle, cam: c, last_used: now, tex: None, tex_seq: 0, last_status: Status::Connecting, motion_seen: None, main },
+                LiveStream {
+                    handle,
+                    cam: c,
+                    last_used: now,
+                    tex: None,
+                    tex_seq: 0,
+                    last_status: Status::Connecting,
+                    motion_seen: None,
+                    main,
+                    cpu: Default::default(),
+                    mem_mb: 0.0,
+                },
             );
         }
         Some(key)
@@ -884,6 +915,36 @@ impl App {
             return;
         }
         let _ = self.ptz_tx.send(PtzJob { device: d, ch: c.ch, cmd });
+    }
+
+    // ------------------------------------------------------------ desempenho
+
+    fn sample_perf(&mut self) {
+        if self.perf.last.map(|t| t.elapsed() < Duration::from_secs(1)).unwrap_or(false) {
+            return;
+        }
+        self.perf.last = Some(Instant::now());
+        self.perf.app.sample(crate::perf::self_ticks());
+        self.perf.app_mem = crate::perf::self_mem_mb().unwrap_or(0.0);
+        for s in self.streams.values_mut() {
+            let (t, m) = s.handle.shared.proc_usage();
+            s.cpu.sample(t);
+            s.mem_mb = m.unwrap_or(0.0);
+        }
+        let at = self.live_audio.as_ref().and_then(|a| a.handle.shared.cpu_ticks());
+        self.perf.audio.sample(at);
+        self.perf.rec.retain(|c, _| self.recorders.contains_key(c));
+        for (c, r) in &self.recorders {
+            self.perf.rec.entry(*c).or_default().sample(r.cpu_ticks());
+        }
+    }
+
+    /// CPU total: app + todos os processos ffmpeg.
+    pub fn total_cpu(&self) -> f32 {
+        self.perf.app.pct
+            + self.streams.values().map(|s| s.cpu.pct).sum::<f32>()
+            + self.perf.audio.pct
+            + self.perf.rec.values().map(|m| m.pct).sum::<f32>()
     }
 
     // ------------------------------------------------------------ som
@@ -1305,7 +1366,10 @@ impl eframe::App for App {
         }
 
         // atalhos
-        let (f11, esc) = ctx.input(|i| (i.key_pressed(egui::Key::F11), i.key_pressed(egui::Key::Escape)));
+        let (f11, esc, f1) = ctx.input(|i| (i.key_pressed(egui::Key::F11), i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::F1)));
+        if f1 {
+            self.show_help = !self.show_help;
+        }
         if f11 {
             self.immersive = !self.immersive;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.immersive));
@@ -1327,6 +1391,8 @@ impl eframe::App for App {
             Tab::Events => crate::pages::events(self, ctx),
             Tab::Settings => crate::pages::settings(self, ctx),
         }
+        crate::panels::perf_window(self, ctx);
+        crate::panels::help_window(self, ctx);
         crate::live::toast_overlay(self, ctx);
 
         self.keep_grid_alive(ctx);
@@ -1341,6 +1407,7 @@ impl eframe::App for App {
         self.watch_streams();
         self.manage_recorders();
         self.manage_audio(ctx);
+        self.sample_perf();
 
         if !self.recorders.is_empty() || !self.auto_rec.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(500));

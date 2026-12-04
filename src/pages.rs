@@ -533,6 +533,42 @@ fn device_form(app: &mut App, ui: &mut Ui) {
             field(ui, "Canais");
             ui.add(egui::DragValue::new(&mut d.channels).range(1..=16));
         }
+        ui.add_space(8.0);
+        let n = d.channels.max(1);
+        egui::CollapsingHeader::new(RichText::new(format!("Ajustes por canal ({n})")).size(13.5))
+            .id_salt("chan_cfg")
+            .default_open(n <= 4)
+            .show(ui, |ui| {
+                egui::Grid::new("chan_grid").num_columns(5).spacing([6.0, 4.0]).show(ui, |ui| {
+                    for h in ["", "Nome", "Girar", "Esp.", "Qualidade"] {
+                        ui.label(RichText::new(h).size(11.5).color(p.dim));
+                    }
+                    ui.end_row();
+                    for ch in 1..=n {
+                        let mut auto = d.clone();
+                        auto.chans.clear();
+                        let hint = auto.channel_name(ch);
+                        let c = d.chan_mut(ch);
+                        ui.label(RichText::new(ch.to_string()).color(p.dim));
+                        ui.add(egui::TextEdit::singleline(&mut c.name).hint_text(hint).desired_width(130.0));
+                        if ui.button(format!("{}°", c.rotate as u32 * 90)).on_hover_text("Clique para girar 90°").clicked() {
+                            c.rotate = (c.rotate + 1) % 4;
+                        }
+                        ui.checkbox(&mut c.mirror, "");
+                        let q = ["Auto", "Alta", "Leve"];
+                        egui::ComboBox::from_id_salt(("q", ch)).width(64.0).selected_text(q[c.quality.min(2) as usize]).show_ui(ui, |ui| {
+                            for (v, l) in q.iter().enumerate() {
+                                ui.selectable_value(&mut c.quality, v as u8, *l);
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+            });
+        d.chans.truncate(n as usize);
+        while d.chans.last().map(|c| *c == crate::config::ChanCfg::default()).unwrap_or(false) {
+            d.chans.pop();
+        }
         ui.add_space(12.0);
         if d.kind == DeviceKind::Rtsp {
             ui.horizontal(|ui| {

@@ -95,17 +95,26 @@ pub fn top_bar(app: &mut App, ctx: &egui::Context) {
                         .filter(|s| s.handle.shared.inner.lock().map(|i| i.status == Status::Live).unwrap_or(false))
                         .count();
                     let fps: f32 = app.streams.values().map(|s| s.handle.shared.inner.lock().map(|i| i.fps).unwrap_or(0.0)).sum();
-                    pill(ui, &format!("{live} ao vivo · {fps:.0} qps"), if live > 0 { p.ok } else { p.dim });
+                    let cpu = app.total_cpu();
+                    let r = pill(ui, &format!("{live} ao vivo · {fps:.0} qps · CPU {cpu:.0}%"), if live > 0 { p.ok } else { p.dim })
+                        .on_hover_text("Desempenho: CPU e memória por câmera");
+                    if r.clicked() {
+                        app.show_perf = !app.show_perf;
+                    }
+                    if ui.add(egui::Button::new(RichText::new("?").font(semi(14.0))).frame(false)).on_hover_text("Atalhos e dicas (F1)").clicked() {
+                        app.show_help = !app.show_help;
+                    }
                 });
             });
         });
 }
 
-fn pill(ui: &mut Ui, text: &str, c: Color32) {
+fn pill(ui: &mut Ui, text: &str, c: Color32) -> egui::Response {
     let g = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(12.5), c);
-    let (r, _) = ui.allocate_exact_size(g.size() + vec2(20.0, 8.0), Sense::hover());
-    ui.painter().rect_filled(r, 12.0, c.gamma_multiply(0.16));
+    let (r, resp) = ui.allocate_exact_size(g.size() + vec2(20.0, 8.0), Sense::click());
+    ui.painter().rect_filled(r, 12.0, c.gamma_multiply(if resp.hovered() { 0.28 } else { 0.16 }));
     ui.painter().galley(r.min + vec2(10.0, 4.0), g, c);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn tab_button(ui: &mut Ui, p: &Pal, label: &str, sel: bool, badge: Option<usize>) -> egui::Response {
@@ -136,6 +145,10 @@ fn tab_button(ui: &mut Ui, p: &Pal, label: &str, sel: bool, badge: Option<usize>
 /// Payload ao arrastar uma tela do mosaico (para trocar de posição).
 #[derive(Clone, Copy)]
 struct TileDrag(usize);
+
+/// Payload ao arrastar um dispositivo na lista (para reordenar).
+#[derive(Clone, Copy)]
+struct DeviceDrag(u32);
 
 fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if ctx.wants_keyboard_input() {
@@ -284,10 +297,21 @@ fn device_tree(app: &mut App, ui: &mut Ui) {
                 } else {
                     None
                 };
-                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click_and_drag());
                 let painter = ui.painter();
                 if resp.hovered() {
                     painter.rect_filled(rect, 6.0, p.panel2);
+                }
+                // reordenar arrastando: solta acima deste dispositivo
+                if resp.drag_started() && q.is_empty() {
+                    egui::DragAndDrop::set_payload(ui.ctx(), DeviceDrag(d.id));
+                }
+                let dragging_other = egui::DragAndDrop::payload::<DeviceDrag>(ui.ctx()).map(|x| x.0 != d.id).unwrap_or(false);
+                if dragging_other && resp.contains_pointer() {
+                    painter.rect_filled(Rect::from_min_size(rect.left_top() - vec2(0.0, 2.0), vec2(rect.width(), 3.0)), 1.5, p.accent);
+                }
+                if let Some(src) = resp.dnd_release_payload::<DeviceDrag>() {
+                    move_device(app, src.0, d.id);
                 }
                 let arrow = if collapsed { "▸" } else { "▾" };
                 painter.text(pos2(rect.left() + 8.0, rect.center().y), Align2::LEFT_CENTER, arrow, FontId::proportional(13.0), p.dim);
@@ -349,6 +373,22 @@ fn device_tree(app: &mut App, ui: &mut Ui) {
     });
 }
 
+/// Move o dispositivo `src` para antes de `dst` (adotando o grupo de `dst`).
+fn move_device(app: &mut App, src: u32, dst: u32) {
+    if src == dst {
+        return;
+    }
+    let Some(from) = app.cfg.devices.iter().position(|d| d.id == src) else { return };
+    let mut dev = app.cfg.devices.remove(from);
+    let Some(to) = app.cfg.devices.iter().position(|d| d.id == dst) else {
+        app.cfg.devices.insert(from, dev);
+        return;
+    };
+    dev.group = app.cfg.devices[to].group.clone();
+    app.cfg.devices.insert(to, dev);
+    app.mark_dirty();
+}
+
 fn channel_row(app: &mut App, ui: &mut Ui, c: ChannelRef, label: String, st: Option<Status>) {
     let p = app.pal;
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click_and_drag());
@@ -400,12 +440,16 @@ fn drag_ghost(app: &App, ctx: &egui::Context) {
     let c = egui::DragAndDrop::payload::<ChannelRef>(ctx)
         .map(|c| *c)
         .or_else(|| egui::DragAndDrop::payload::<TileDrag>(ctx).and_then(|t| app.tile_cam(t.0)));
-    if let Some(c) = c {
+    let label = match (c, egui::DragAndDrop::payload::<DeviceDrag>(ctx)) {
+        (Some(c), _) => Some(format!("📷  {}", app.cfg.channel_name(c))),
+        (None, Some(d)) => app.cfg.device(d.0).map(|d| format!("↕  {}", d.name)),
+        _ => None,
+    };
+    if let Some(label) = label {
         if let Some(pos) = ctx.pointer_interact_pos() {
             let p = &app.pal;
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::new("ghost")));
-            let name = app.cfg.channel_name(c);
-            let g = painter.layout_no_wrap(format!("📷  {name}"), FontId::proportional(13.0), Color32::WHITE);
+            let g = painter.layout_no_wrap(label, FontId::proportional(13.0), Color32::WHITE);
             let r = Rect::from_min_size(pos + vec2(14.0, 10.0), g.size() + vec2(20.0, 10.0));
             painter.rect_filled(r, 8.0, p.accent);
             painter.galley(r.min + vec2(10.0, 5.0), g, Color32::WHITE);
@@ -970,13 +1014,16 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
                 }
             });
             ui.separator();
-            ui.label(RichText::new("Qualidade").small().color(app.pal.dim));
-            for (v, l) in [(0u8, "Automática"), (1, "Alta (fluxo principal)"), (2, "Leve (fluxo secundário)")] {
-                if ui.radio(app.tile_quality[i] == v, l).clicked() {
-                    app.tile_quality[i] = v;
-                    ui.close_menu();
+            ui.menu_button("⚙  Ajustes da câmera", |ui| camera_menu(app, ui, c));
+            ui.menu_button("◐  Qualidade nesta tela", |ui| {
+                ui.label(RichText::new("Só nesta posição do mosaico, até fechar o app").small().color(app.pal.dim));
+                for (v, l) in [(0u8, "Padrão da câmera"), (1, "Alta (fluxo principal)"), (2, "Leve (fluxo secundário)")] {
+                    if ui.radio(app.tile_quality[i] == v, l).clicked() {
+                        app.tile_quality[i] = v;
+                        ui.close_menu();
+                    }
                 }
-            }
+            });
             ui.separator();
             if ui.button("🎞  Ver gravações").clicked() {
                 app.player.cam = Some(c);
@@ -996,6 +1043,45 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
             ui.label(RichText::new("Arraste uma câmera da lista").small());
         }
     });
+}
+
+/// Submenu "Ajustes da câmera": nome, rotação, espelho e qualidade (salvos).
+pub fn camera_menu(app: &mut App, ui: &mut Ui, c: ChannelRef) {
+    let p = app.pal;
+    let auto_name = app.cfg.device(c.device).map(|d| {
+        let mut d = d.clone();
+        d.chans.clear();
+        d.channel_name(c.ch)
+    });
+    let Some(ch) = app.cfg.chan_mut(c) else { return };
+    let mut changed = false;
+    ui.set_min_width(240.0);
+    ui.label(RichText::new("Nome").small().color(p.dim));
+    changed |= ui
+        .add(egui::TextEdit::singleline(&mut ch.name).hint_text(auto_name.unwrap_or_default()).desired_width(230.0))
+        .changed();
+    ui.add_space(4.0);
+    ui.label(RichText::new("Imagem").small().color(p.dim));
+    ui.horizontal(|ui| {
+        if ui.button("⟲ Girar").on_hover_text("90° anti-horário").clicked() {
+            ch.rotate = (ch.rotate + 3) % 4;
+            changed = true;
+        }
+        if ui.button("⟳ Girar").on_hover_text("90° horário").clicked() {
+            ch.rotate = (ch.rotate + 1) % 4;
+            changed = true;
+        }
+        ui.label(RichText::new(format!("{}°", ch.rotate as u32 * 90)).color(p.dim));
+    });
+    changed |= ui.checkbox(&mut ch.mirror, "Espelhar (inverter esquerda/direita)").changed();
+    ui.add_space(4.0);
+    ui.label(RichText::new("Qualidade padrão").small().color(p.dim));
+    for (v, l) in [(0u8, "Automática"), (1, "Sempre alta (principal)"), (2, "Sempre leve (secundário)")] {
+        changed |= ui.radio_value(&mut ch.quality, v, l).changed();
+    }
+    if changed {
+        app.mark_dirty();
+    }
 }
 
 // ------------------------------------------------------------------ painel direito
@@ -1133,6 +1219,8 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
                         ui.label(RichText::new(txt).color(col).size(13.0));
                     });
                     ui.label(RichText::new(format!("{w}×{h} ({}) · {fps:.0} qps", res_label(h))).color(p.dim).size(12.5));
+                    let cpu = app.cam_stream_key(c).and_then(|k| app.streams.get(k)).map(|s| s.cpu.pct).unwrap_or(0.0);
+                    ui.label(RichText::new(format!("Decodificação: {cpu:.1}% da CPU")).color(p.dim).size(12.5));
                     if app.cfg.motion_enabled {
                         ui.add_space(4.0);
                         ui.label(RichText::new("Movimento na cena").color(p.dim).size(12.0));

@@ -65,6 +65,16 @@ pub struct Spec {
     pub sens: f32,
 }
 
+impl Shared {
+    /// Tempo de CPU e memória do processo ffmpeg deste fluxo.
+    pub fn proc_usage(&self) -> (Option<u64>, Option<f32>) {
+        match self.child.lock().ok().as_ref().and_then(|c| c.as_ref()) {
+            Some(c) => (crate::perf::child_ticks(c), crate::perf::child_mem_mb(c)),
+            None => (None, None),
+        }
+    }
+}
+
 pub struct Handle {
     pub shared: Arc<Shared>,
 }
@@ -794,6 +804,10 @@ impl Recorder {
             let _ = c.kill();
             let _ = c.wait();
         }
+    }
+
+    pub fn cpu_ticks(&self) -> Option<u64> {
+        self.child.as_ref().and_then(crate::perf::child_ticks)
     }
 
     pub fn alive(&mut self) -> bool {

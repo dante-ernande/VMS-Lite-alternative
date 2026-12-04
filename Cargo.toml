@@ -21,6 +21,9 @@ sha1 = "0.10"
 base64 = "0.22"
 cpal = "0.15"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_UI_WindowsAndMessaging"] }
+
 [profile.release]
 opt-level = 3
 lto = "thin"
