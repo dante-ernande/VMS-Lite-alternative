@@ -108,6 +108,15 @@ impl Device {
     }
 }
 
+/// Limites de resolução oferecidos em Configurações (0 = nativa).
+pub const MAX_HEIGHTS: &[(u32, &str)] = &[
+    (0, "Nativa da câmera (melhor)"),
+    (2160, "Até 4K (2160p)"),
+    (1440, "Até 2K (1440p)"),
+    (1080, "Até Full HD (1080p)"),
+    (720, "Até HD (720p)"),
+];
+
 /// Uma visualização salva (layout + câmeras em cada posição).
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default)]
@@ -134,7 +143,16 @@ pub struct Config {
     pub hwaccel: bool,
     pub auto_substream: bool,
     pub grid_fps: u32,
-    pub single_1080: bool,
+    /// Sempre usar o fluxo principal (melhor resolução) em todas as telas.
+    pub best_quality: bool,
+    /// Altura máxima decodificada do fluxo principal (0 = nativa).
+    pub max_height: u32,
+    /// Volume do som ao vivo/reprodução (0..=1.5).
+    pub audio_volume: f32,
+    /// Liga o som sozinho ao ampliar uma câmera (tela única).
+    pub audio_auto: bool,
+    /// Toca o som das gravações (na velocidade 1×).
+    pub audio_playback: bool,
     pub tour_seconds: u32,
     pub motion_enabled: bool,
     pub motion_sensitivity: f32,
@@ -183,7 +201,11 @@ impl Default for Config {
             hwaccel: true,
             auto_substream: true,
             grid_fps: 15,
-            single_1080: false,
+            best_quality: true,
+            max_height: 0,
+            audio_volume: 0.8,
+            audio_auto: true,
+            audio_playback: true,
             tour_seconds: 10,
             motion_enabled: true,
             motion_sensitivity: 0.6,
@@ -233,6 +255,10 @@ impl Config {
             v.tiles.resize(16, None);
         }
         self.active_view = self.active_view.min(self.views.len() - 1);
+        self.audio_volume = self.audio_volume.clamp(0.0, 1.5);
+        if !MAX_HEIGHTS.iter().any(|(h, _)| *h == self.max_height) {
+            self.max_height = 0;
+        }
     }
 
     pub fn save(&self) {

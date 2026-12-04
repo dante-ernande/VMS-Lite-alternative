@@ -1,0 +1,102 @@
+# Roadmap — VMS Lite
+
+Planejamento do que vem depois da versão 1.1. A ordem dentro de cada fase é a prioridade sugerida.
+Legenda: 🔴 importante · 🟡 médio · 🟢 desejável · ✅ feito
+
+---
+
+## ✅ Versão 1.1 (feito)
+
+- ✅ **Som do ambiente ao vivo**: ffmpeg só de áudio + saída de som (cpal), volume, medidor de nível, tecla `M`, liga sozinho ao ampliar
+- ✅ **Som nas gravações** (velocidade 1×)
+- ✅ **Melhor resolução sempre**: fluxo principal em todas as telas, na resolução nativa; limite opcional (4K/2K/1080p/720p)
+- ✅ Resolução real descoberta pela própria saída do ffmpeg (sem conexão extra com a câmera)
+- ✅ Reprodução com proporção correta (não força mais 16:9)
+- ✅ Senhas removidas das mensagens de erro e do `eventos.log`
+- ✅ Testes automatizados iniciais (`cargo test`)
+
+---
+
+## Fase 1 — Base sólida (curto prazo)
+
+### 🔴 Projeto e distribuição
+- [ ] **Colocar o projeto no git** (hoje a pasta não é um repositório) e publicar no GitHub indicado no `Cargo.toml`
+- [ ] **CI no GitHub Actions**: `cargo build`, `cargo test`, `cargo clippy` a cada push; gerar o `.exe` como artefato
+- [ ] **Instalador** (MSI ou Inno Setup) com o ffmpeg incluso, atalho no menu Iniciar e desinstalador
+- [ ] **Ícone do app** no `.exe` e na janela
+- [ ] Publicar no **winget** (`winget install VMSLite`)
+
+### 🔴 Segurança
+- [ ] **Senhas criptografadas** no `config.json` usando a DPAPI do Windows (hoje ficam em texto puro em `%APPDATA%\VMS Lite`)
+- [ ] Senha opcional para abrir o app / acessar Configurações e Dispositivos
+- [ ] Avisar quando a câmera usa a senha padrão ou vazia
+
+### 🟡 Reprodução
+- [ ] **Início mais rápido ao buscar** na linha do tempo (hoje leva ~1–2 s por causa do `-readrate` depois do seek)
+- [ ] Arrastar a cabeça de reprodução (scrub) com prévia
+- [ ] Zoom na linha do tempo (dia → hora → minutos)
+- [ ] **Exportar trecho** (de/até) para `.mp4` com um clique
+- [ ] Velocidades com som (atempo) em 0,5× e 2×
+
+---
+
+## Fase 2 — Recursos que fazem diferença (médio prazo)
+
+### 🔴 Som
+- [ ] **Uma conexão só para vídeo + áudio** da mesma câmera (hoje o som abre uma segunda conexão RTSP — algumas câmeras baratas limitam 2–3 conexões)
+- [ ] **Falar pela câmera (áudio bidirecional / talk-back)** — ONVIF backchannel e protocolo das câmeras iCSee/XMEye
+- [ ] Escolher a saída de som (fones, caixa, HDMI)
+- [ ] Alerta por **barulho alto** (usa o medidor de nível que já existe)
+
+### 🔴 Gravação
+- [ ] **Agenda de gravação** (ex.: só à noite, só em dias úteis)
+- [ ] **Limite de disco**: apagar as gravações mais antigas automaticamente (por dias ou GB)
+- [ ] Indicador de espaço usado por câmera
+- [ ] Pré-gravação (guardar alguns segundos *antes* do movimento)
+
+### 🟡 Movimento e alertas
+- [ ] **Zonas de detecção** (desenhar áreas a ignorar, como árvores ou rua)
+- [ ] Sensibilidade por câmera
+- [ ] **Notificações do Windows** e opcionalmente Telegram/e-mail com foto
+- [ ] Detecção de **pessoas e veículos** com um modelo ONNX leve (opcional, local, sem nuvem)
+
+### 🟡 ONVIF
+- [ ] Preencher o endereço RTSP automaticamente (`GetStreamUri`) — acaba com a escolha manual de "marca / modelo"
+- [ ] Listar as posições (presets) salvas na câmera, com nome
+- [ ] Sincronizar a hora da câmera com o PC
+
+---
+
+## Fase 3 — Desempenho e experiência (médio/longo prazo)
+
+### 🟡 Desempenho
+- [ ] **Conversão de cor na GPU**: receber YUV do ffmpeg e converter em shader (hoje é RGB → RGBA na CPU, pesado com várias câmeras em 2K/4K)
+- [ ] Resolução adaptativa: decodificar no tamanho da tela quando há muitas câmeras abertas e voltar à nativa ao ampliar/usar zoom
+- [ ] Decodificação direto na GPU (D3D11VA) sem cópia para a memória
+- [ ] Medir e exibir uso de CPU/GPU por câmera
+
+### 🟢 Interface
+- [ ] Configurações por câmera (nome por canal, girar/espelhar imagem, qualidade)
+- [ ] Reordenar câmeras na lista arrastando
+- [ ] Janela de ajuda com os atalhos (`F1`)
+- [ ] **Vários monitores**: abrir uma visualização em outra janela
+- [ ] Minimizar para a bandeja e iniciar com o Windows
+- [ ] Idiomas: inglês e espanhol
+
+---
+
+## Fase 4 — Além do PC (longo prazo)
+
+- [ ] **Visualizador web** na rede local (abrir as câmeras pelo celular sem app)
+- [ ] Versão Linux e macOS (o egui e o cpal já são multiplataforma; falta empacotar)
+- [ ] Acesso remoto seguro (WireGuard/Tailscale documentado, sem nuvem própria)
+
+---
+
+## Dívida técnica
+
+- [ ] `app.rs` e `live.rs` estão grandes (~1.200 linhas): separar mosaico, painel PTZ, gravação e som em módulos
+- [ ] A página de Configurações serializa a configuração inteira duas vezes por quadro só para detectar mudanças — trocar por comparação de campos ou flag de alteração
+- [ ] Mais testes: layouts, montagem de URLs RTSP, varredura de gravações, ONVIF (com respostas gravadas)
+- [ ] Rodar `cargo clippy` no CI e corrigir avisos
+- [ ] Logs de diagnóstico em arquivo (opcional) para facilitar suporte

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
 use egui::{Color32, TextureHandle, TextureOptions};
 
+use crate::audio::{self, AudioHandle, AudioSource, AudioStatus};
 use crate::config::{ChannelRef, Config, Device, DeviceKind};
 use crate::onvif::{self, Found, PtzCmd, PtzJob};
 use crate::theme::Pal;
@@ -112,6 +113,19 @@ pub struct Player {
     pub t0: Instant,
     pub speed: f32,
     pub paused: bool,
+    /// Som da gravação em reprodução (só na velocidade 1×).
+    pub audio: Option<AudioHandle>,
+    /// Resolução do vídeo em reprodução.
+    pub res: [usize; 2],
+}
+
+/// Som ao vivo de uma câmera.
+pub struct LiveAudio {
+    pub cam: ChannelRef,
+    pub url: String,
+    /// Usando o fluxo principal (o secundário não tinha som).
+    pub main: bool,
+    pub handle: AudioHandle,
 }
 
 impl Player {
@@ -183,6 +197,14 @@ pub struct App {
     pub ffmpeg_info: Option<Result<String, String>>,
     pub applied_theme: (bool, usize),
     pub applied_sens: u32,
+    /// Som ao vivo tocando agora.
+    pub live_audio: Option<LiveAudio>,
+    /// Câmera cujo som o usuário quer ouvir.
+    pub audio_want: Option<ChannelRef>,
+    /// O som atual foi ligado sozinho ao ampliar (desliga ao voltar ao mosaico).
+    pub audio_is_auto: bool,
+    /// Câmera em destaque no último quadro (tela única ou ampliada).
+    pub last_focus: Option<ChannelRef>,
 }
 
 /// Identificadores de layout exibidos na barra inferior.
@@ -320,6 +342,8 @@ impl App {
                 t0: now,
                 speed: 1.0,
                 paused: false,
+                audio: None,
+                res: [1280, 720],
             },
             durations: HashMap::new(),
             probing: HashSet::new(),
@@ -328,6 +352,10 @@ impl App {
             ffmpeg_info: None,
             applied_theme: (cfg.dark, cfg.accent),
             applied_sens: 0,
+            live_audio: None,
+            audio_want: None,
+            audio_is_auto: false,
+            last_focus: None,
             cfg,
         };
         app.cfg.normalize();
@@ -474,7 +502,8 @@ impl App {
             1 => true,
             2 => false,
             _ => {
-                !self.cfg.auto_substream
+                self.cfg.best_quality
+                    || !self.cfg.auto_substream
                     || self.maximized.is_some()
                     || self.tile_count() <= 2
                     || self.tile_zoom(i, self.tile_cam(i)).is_some()
@@ -494,25 +523,32 @@ impl App {
         let sens = if self.cfg.motion_enabled { self.cfg.motion_sensitivity.max(0.01) } else { 0.0 };
         Some(match d.kind {
             DeviceKind::Demo => {
-                let (w, h) = if main { (960, 540) } else { (480, 270) };
+                let (w, h) = if main { (1280, 720) } else { (480, 270) };
                 (
                     format!("demo|{}|{}|{}", c.device, c.ch, main),
-                    Spec { source: Source::Demo { ch: c.ch }, w, h, fps_limit: if main { 25 } else { self.cfg.grid_fps }, ffmpeg: String::new(), sens },
+                    Spec {
+                        source: Source::Demo { ch: c.ch },
+                        w,
+                        h,
+                        max_h: 0,
+                        fps_limit: if main { 25 } else { self.cfg.grid_fps },
+                        ffmpeg: String::new(),
+                        sens,
+                    },
                 )
             }
             DeviceKind::Rtsp => {
                 let url = d.rtsp_url(c.ch, main);
-                let (w, h, fps) = if main {
-                    if self.cfg.single_1080 { (1920, 1080, 0) } else { (1280, 720, 0) }
-                } else {
-                    (640, 360, self.cfg.grid_fps)
-                };
+                // fluxo principal: resolução nativa (ou o limite escolhido);
+                // fluxo secundário: já é pequeno, decodifica como vem
+                let (max_h, fps) = if main { (self.cfg.max_height, 0) } else { (0, self.cfg.grid_fps) };
                 (
-                    format!("{url}|{w}|{fps}|{}|{}", self.cfg.hwaccel, self.cfg.ffmpeg),
+                    format!("{url}|{max_h}|{fps}|{}|{}", self.cfg.hwaccel, self.cfg.ffmpeg),
                     Spec {
                         source: Source::Rtsp { url, hwaccel: self.cfg.hwaccel },
-                        w,
-                        h,
+                        w: 0,
+                        h: 0,
+                        max_h,
                         fps_limit: fps,
                         ffmpeg: self.cfg.ffmpeg.clone(),
                         sens,
@@ -774,6 +810,113 @@ impl App {
         let _ = self.ptz_tx.send(PtzJob { device: d, ch: c.ch, cmd });
     }
 
+    // ------------------------------------------------------------ som
+
+    /// Câmera em destaque: a única do mosaico ou a ampliada.
+    pub fn focus_cam(&self) -> Option<ChannelRef> {
+        match self.maximized {
+            Some(m) => self.tile_cam(m),
+            None if self.tile_count() == 1 => self.tile_cam(0),
+            None => None,
+        }
+    }
+
+    /// Liga/desliga o som de uma câmera (só uma toca por vez).
+    pub fn toggle_audio(&mut self, c: ChannelRef) {
+        if self.audio_want == Some(c) {
+            self.audio_want = None;
+        } else {
+            if self.cfg.device(c.device).map(|d| d.kind == DeviceKind::Demo).unwrap_or(false) {
+                self.toast("A câmera de demonstração não tem som");
+                return;
+            }
+            self.audio_want = Some(c);
+        }
+        self.audio_is_auto = false;
+    }
+
+    /// Estado do som ao vivo da câmera (None = som desligado nela).
+    pub fn audio_status(&self, c: ChannelRef) -> Option<AudioStatus> {
+        if self.audio_want != Some(c) {
+            return None;
+        }
+        Some(match &self.live_audio {
+            Some(a) if a.cam == c => a.handle.shared.status(),
+            _ => AudioStatus::Connecting,
+        })
+    }
+
+    pub fn audio_level(&self) -> f32 {
+        self.live_audio.as_ref().map(|a| a.handle.shared.level()).unwrap_or(0.0)
+    }
+
+    fn manage_audio(&mut self, ctx: &egui::Context) {
+        // liga sozinho ao ampliar uma câmera; desliga ao voltar ao mosaico
+        let focus = if self.tab == Tab::Live { self.focus_cam() } else { self.last_focus };
+        if focus != self.last_focus {
+            self.last_focus = focus;
+            if self.cfg.audio_auto {
+                let is_real = |c: ChannelRef| self.cfg.device(c.device).map(|d| d.kind == DeviceKind::Rtsp).unwrap_or(false);
+                match focus {
+                    Some(c) if is_real(c) && (self.audio_want.is_none() || self.audio_is_auto) => {
+                        self.audio_want = Some(c);
+                        self.audio_is_auto = true;
+                    }
+                    _ if self.audio_is_auto => {
+                        self.audio_want = None;
+                        self.audio_is_auto = false;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // a câmera saiu da configuração
+        if let Some(c) = self.audio_want {
+            if self.cfg.device(c.device).map(|d| d.kind != DeviceKind::Rtsp || c.ch > d.channels.max(1)).unwrap_or(true) {
+                self.audio_want = None;
+            }
+        }
+        // na Reprodução o som ao vivo fica em pausa
+        let want = if self.tab == Tab::Playback { None } else { self.audio_want };
+        // o som vem do fluxo secundário (mais leve); se ele não tiver
+        // áudio, tenta o principal
+        let target = want.and_then(|c| self.cfg.device(c.device).map(|d| (c, d.rtsp_url(c.ch, false), d.rtsp_url(c.ch, true))));
+        let same = match (&self.live_audio, &target) {
+            (Some(a), Some((c, sub, main))) => a.cam == *c && (a.url == *sub || a.url == *main),
+            (None, None) => true,
+            _ => false,
+        };
+        let fallback = match (&self.live_audio, &target) {
+            (Some(a), Some((_, _, main))) if same && !a.main && a.handle.shared.status() == AudioStatus::NoAudio => Some(main.clone()),
+            _ => None,
+        };
+        let start = |url: String, main: bool, cam: ChannelRef| {
+            let src = AudioSource::Rtsp { url: url.clone() };
+            let handle = audio::start(self.cfg.ffmpeg.clone(), src, self.cfg.audio_volume, ctx.clone());
+            LiveAudio { cam, url, main, handle }
+        };
+        if !same {
+            let next = target.map(|(cam, sub, _)| start(sub, false, cam));
+            self.live_audio = next;
+        } else if let (Some(main), Some(cam)) = (fallback, want) {
+            let next = start(main, true, cam);
+            self.live_audio = Some(next);
+        }
+        let vol = self.cfg.audio_volume;
+        if let Some(a) = &self.live_audio {
+            a.handle.shared.set_volume(vol);
+            if a.handle.shared.status() == AudioStatus::Playing {
+                ctx.request_repaint_after(Duration::from_millis(120)); // medidor de nível
+            }
+        }
+        if self.player.handle.is_none() {
+            self.player.audio = None;
+        }
+        if let Some(a) = &self.player.audio {
+            a.shared.set_volume(vol);
+        }
+    }
+
     // ------------------------------------------------------------ reprodução
 
     pub fn scan_recordings(&mut self) {
@@ -823,15 +966,22 @@ impl App {
 
     pub fn play_file(&mut self, ctx: &egui::Context, idx: usize, offset: f64) {
         let Some(f) = self.player.files.get(idx) else { return };
+        let path = f.path.clone();
         let spec = Spec {
-            source: Source::File { path: f.path.clone(), offset, speed: self.player.speed },
-            w: 1280,
-            h: 720,
+            source: Source::File { path: path.clone(), offset, speed: self.player.speed },
+            w: 0,
+            h: 0,
+            max_h: self.cfg.max_height,
             fps_limit: 0,
             ffmpeg: self.cfg.ffmpeg.clone(),
             sens: 0.0,
         };
+        self.player.audio = None;
         self.player.handle = Some(video::start(spec, ctx.clone()));
+        if self.cfg.audio_playback && (self.player.speed - 1.0).abs() < 0.01 {
+            let src = AudioSource::File { path, offset };
+            self.player.audio = Some(audio::start(self.cfg.ffmpeg.clone(), src, self.cfg.audio_volume, ctx.clone()));
+        }
         self.player.cur = Some(idx);
         self.player.base = offset;
         self.player.t0 = Instant::now();
@@ -862,6 +1012,7 @@ impl App {
 
     pub fn stop_player(&mut self) {
         self.player.handle = None;
+        self.player.audio = None;
         self.player.cur = None;
         self.player.base = 0.0;
         self.player.paused = false;
@@ -878,6 +1029,7 @@ impl App {
                     None => self.player.tex = Some(ctx.load_texture("player", img, TextureOptions::LINEAR)),
                 }
                 self.player.tex_seq = inner.seq;
+                self.player.res = [inner.w, inner.h];
             }
             if inner.status == Status::Ended {
                 ended = true;
@@ -1106,6 +1258,7 @@ impl eframe::App for App {
         self.gc_streams();
         self.watch_streams();
         self.manage_recorders();
+        self.manage_audio(ctx);
 
         if !self.recorders.is_empty() || !self.auto_rec.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(500));
@@ -1123,7 +1276,8 @@ impl eframe::App for App {
         // --screenshot: ~120 quadros, salva a janela e fecha
         if let Some(path) = self.shot.clone() {
             ctx.request_repaint();
-            if self.frame >= 120 && !self.shot_sent {
+            let wait = std::env::var("VMS_SHOT_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(120u64);
+            if self.frame >= wait && !self.shot_sent {
                 self.shot_sent = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
             }
@@ -1147,7 +1301,7 @@ impl eframe::App for App {
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            if self.frame > 600 {
+            if self.frame > 600.max(std::env::var("VMS_SHOT_FRAMES").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) + 300) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -1167,6 +1321,8 @@ impl Drop for App {
         }
         self.recorders.clear();
         self.streams.clear();
+        self.live_audio = None;
+        self.player.audio = None;
         self.player.handle = None;
         // dá tempo ao ffmpeg de fechar os arquivos de gravação
         std::thread::sleep(Duration::from_millis(300));

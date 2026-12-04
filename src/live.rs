@@ -9,6 +9,7 @@ use egui::{
 };
 
 use crate::app::{layout_cells, layout_name, App, DZoom, Tab, LAYOUTS, ZOOM_MAX};
+use crate::audio::AudioStatus;
 use crate::config::{ChannelRef, DeviceKind};
 use crate::onvif::PtzCmd;
 use crate::theme::{semi, Pal};
@@ -140,7 +141,7 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
     if ctx.wants_keyboard_input() {
         return;
     }
-    let (f2, plus, minus, zero, num) = ctx.input(|i| {
+    let (f2, plus, minus, zero, num, mute) = ctx.input(|i| {
         let keys = [
             egui::Key::Num1,
             egui::Key::Num2,
@@ -159,8 +160,19 @@ fn shortcuts(app: &mut App, ctx: &egui::Context) {
             i.key_pressed(egui::Key::Minus),
             i.key_pressed(egui::Key::Num0) && !i.modifiers.ctrl,
             num,
+            i.key_pressed(egui::Key::M),
         )
     });
+    if mute {
+        match (app.audio_want, app.tile_cam(app.selected)) {
+            (Some(_), _) => {
+                app.audio_want = None;
+                app.audio_is_auto = false;
+            }
+            (None, Some(c)) => app.toggle_audio(c),
+            _ => {}
+        }
+    }
     if f2 {
         app.cfg.show_tree = !app.cfg.show_tree;
         app.mark_dirty();
@@ -545,9 +557,49 @@ fn toolbar(app: &mut App, ui: &mut Ui) {
                 if tool_btn(ui, &p, "📷  Foto", false, p.accent).clicked() {
                     app.snapshot(c);
                 }
+                let on = app.audio_want == Some(c);
+                if tool_btn(ui, &p, if on { "🔊  Som" } else { "🔇  Som" }, on, p.accent)
+                    .on_hover_text("Ouvir o som do ambiente desta câmera · M")
+                    .clicked()
+                {
+                    app.toggle_audio(c);
+                }
             }
         });
     });
+}
+
+/// Ícone de alto-falante desenhado (não depende de fonte com emoji).
+pub fn speaker_icon(painter: &egui::Painter, c: Pos2, s: f32, col: Color32, on: bool, level: f32) {
+    let body = Rect::from_center_size(c + vec2(-s * 0.45, 0.0), vec2(s * 0.35, s * 0.45));
+    painter.rect_filled(body, 1.0, col);
+    let cone = vec![
+        pos2(body.right(), body.top()),
+        pos2(body.right() + s * 0.35, c.y - s * 0.45),
+        pos2(body.right() + s * 0.35, c.y + s * 0.45),
+        pos2(body.right(), body.bottom()),
+    ];
+    painter.add(egui::Shape::convex_polygon(cone, col, Stroke::NONE));
+    let x0 = body.right() + s * 0.5;
+    if on {
+        let waves = 1 + (level * 6.0).clamp(0.0, 2.0) as usize;
+        for k in 0..=waves.min(2) {
+            let r = s * (0.22 + k as f32 * 0.2);
+            let a = 0.9f32;
+            let pts: Vec<Pos2> = (0..=8)
+                .map(|t| {
+                    let ang = -a + 2.0 * a * t as f32 / 8.0;
+                    pos2(x0 - s * 0.12 + ang.cos() * r, c.y + ang.sin() * r)
+                })
+                .collect();
+            painter.add(egui::Shape::line(pts, Stroke::new(1.4, col)));
+        }
+    } else {
+        let d = s * 0.18;
+        let m = pos2(x0 + s * 0.12, c.y);
+        painter.line_segment([m + vec2(-d, -d), m + vec2(d, d)], Stroke::new(1.5, col));
+        painter.line_segment([m + vec2(-d, d), m + vec2(d, -d)], Stroke::new(1.5, col));
+    }
 }
 
 // ------------------------------------------------------------------ mosaico
@@ -650,6 +702,15 @@ fn update_zoom(app: &mut App, ui: &Ui, resp: &egui::Response, i: usize, cam: Cha
     }
 }
 
+/// "1440p", "4K"… a partir da altura do quadro.
+pub fn res_label(h: usize) -> String {
+    match h {
+        0 => "—".into(),
+        h if h >= 2000 => "4K".into(),
+        h => format!("{h}p"),
+    }
+}
+
 fn shadow_text(painter: &egui::Painter, pos: Pos2, anchor: Align2, text: &str, font: FontId, col: Color32) -> Rect {
     painter.text(pos + vec2(1.0, 1.0), anchor, text, font.clone(), Color32::from_black_alpha(160));
     painter.text(pos, anchor, text, font, col)
@@ -743,14 +804,40 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
                 let r = Rect::from_min_max(pos2(x - 24.0, rect.top() + 8.0), pos2(x, rect.top() + 28.0));
                 painter.rect_filled(r, 6.0, p.warn.gamma_multiply(0.9));
                 painter.text(r.center(), Align2::CENTER_CENTER, "🏃", FontId::proportional(12.0), Color32::BLACK);
+                x = r.left() - 6.0;
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
             if v.status == Status::Live && !small {
                 let ts = Local::now().format("%d/%m/%Y %H:%M:%S").to_string();
                 shadow_text(&painter, rect.left_bottom() + vec2(10.0, -10.0), Align2::LEFT_BOTTOM, &ts, FontId::monospace(12.0), Color32::from_gray(235));
-                let q = if main { "HD" } else { "SD" };
-                let info = format!("{q} · {:.0} qps", v.fps);
+                let q = res_label(v.res[1]);
+                let stream = if main { "principal" } else { "leve" };
+                let info = format!("{q} · {stream} · {:.0} qps", v.fps);
                 shadow_text(&painter, rect.right_bottom() + vec2(-10.0, -10.0), Align2::RIGHT_BOTTOM, &info, FontId::proportional(11.5), Color32::from_gray(210));
+            }
+            // som: sempre visível quando ligado, ao passar o mouse quando desligado
+            let a_st = app.audio_status(*c);
+            let is_demo = app.cfg.device(c.device).map(|d| d.kind == DeviceKind::Demo).unwrap_or(true);
+            let hover_tile = resp.hovered() || ui.rect_contains_pointer(rect);
+            if (a_st.is_some() || (hover_tile && !is_demo)) && rect.width() > 140.0 {
+                let r = Rect::from_min_max(pos2(x - 30.0, rect.top() + 8.0), pos2(x, rect.top() + 28.0));
+                let br = ui.interact(r, Id::new(("tile_audio", i)), Sense::click());
+                let (fill, label) = match &a_st {
+                    Some(AudioStatus::Playing) => (p.accent.gamma_multiply(0.9), "Som ligado · clique para silenciar (M)".to_string()),
+                    Some(AudioStatus::Connecting) => (p.accent.gamma_multiply(0.5), "Conectando o som…".to_string()),
+                    Some(AudioStatus::NoAudio) => (Color32::from_black_alpha(150), "Esta câmera não está enviando som".to_string()),
+                    Some(AudioStatus::Error(e)) => (p.bad.gamma_multiply(0.8), format!("Som: {e}")),
+                    None => (Color32::from_black_alpha(if br.hovered() { 200 } else { 140 }), "Ouvir o som do ambiente (M)".to_string()),
+                };
+                painter.rect_filled(r, 6.0, fill);
+                let on = matches!(a_st, Some(AudioStatus::Playing) | Some(AudioStatus::Connecting));
+                let lvl = if matches!(a_st, Some(AudioStatus::Playing)) { app.audio_level() } else { 0.0 };
+                speaker_icon(&painter, r.center(), 14.0, Color32::WHITE, on, lvl);
+                if br.clicked() {
+                    app.selected = i;
+                    app.toggle_audio(*c);
+                }
+                br.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
             }
         }
         _ => {
@@ -891,6 +978,54 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
 
 // ------------------------------------------------------------------ painel direito
 
+fn sound_section(app: &mut App, ui: &mut Ui, c: ChannelRef) {
+    let p = app.pal;
+    ui.add_space(12.0);
+    section_title(ui, &p, "Som do ambiente");
+    ui.add_space(2.0);
+    let st = app.audio_status(c);
+    let on = st.is_some();
+    ui.horizontal(|ui| {
+        let b = egui::Button::new(RichText::new(if on { "🔊  Som ligado" } else { "🔇  Ouvir" }).color(if on { Color32::WHITE } else { p.text }))
+            .fill(if on { p.accent } else { p.panel2 })
+            .min_size(vec2(130.0, 30.0));
+        if ui.add(b).on_hover_text("Atalho: M").clicked() {
+            app.toggle_audio(c);
+        }
+        let (txt, col) = match &st {
+            Some(AudioStatus::Playing) => ("tocando", p.ok),
+            Some(AudioStatus::Connecting) => ("conectando…", p.warn),
+            Some(AudioStatus::NoAudio) => ("sem áudio", p.dim),
+            Some(AudioStatus::Error(_)) => ("falhou", p.bad),
+            None => ("", p.dim),
+        };
+        ui.label(RichText::new(txt).color(col).size(12.5));
+    });
+    if let Some(AudioStatus::NoAudio) = &st {
+        ui.label(
+            RichText::new("A câmera não enviou som. Verifique se o microfone/áudio está ativado no app da câmera (iCSee: Configurações → Áudio).")
+                .size(11.5)
+                .color(p.dim),
+        );
+    }
+    if let Some(AudioStatus::Error(e)) = &st {
+        ui.label(RichText::new(e).size(11.5).color(p.bad));
+    }
+    if matches!(st, Some(AudioStatus::Playing)) {
+        let lvl = app.audio_level().sqrt().clamp(0.0, 1.0);
+        ui.add(egui::ProgressBar::new(lvl).desired_height(6.0).fill(if lvl > 0.85 { p.warn } else { p.ok }));
+    }
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Volume").color(p.dim));
+        ui.spacing_mut().slider_width = 120.0;
+        let mut v = app.cfg.audio_volume * 100.0;
+        if ui.add(egui::Slider::new(&mut v, 0.0..=150.0).suffix("%").integer()).changed() {
+            app.cfg.audio_volume = v / 100.0;
+            app.mark_dirty();
+        }
+    });
+}
+
 fn ptz_pad(app: &mut App, ui: &mut Ui, c: Option<ChannelRef>) {
     let p = app.pal;
     let size = 168.0;
@@ -975,7 +1110,7 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
                         ui.painter().circle_filled(r.center(), 4.0, col);
                         ui.label(RichText::new(txt).color(col).size(13.0));
                     });
-                    ui.label(RichText::new(format!("{w}×{h} · {fps:.0} qps")).color(p.dim).size(12.5));
+                    ui.label(RichText::new(format!("{w}×{h} ({}) · {fps:.0} qps", res_label(h))).color(p.dim).size(12.5));
                     if app.cfg.motion_enabled {
                         ui.add_space(4.0);
                         ui.label(RichText::new("Movimento na cena").color(p.dim).size(12.0));
@@ -996,6 +1131,7 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
                         app.toggle_record(c);
                     }
                 });
+                sound_section(app, ui, c);
             }
             None => {
                 ui.label(RichText::new("Clique em uma tela do mosaico").color(p.dim));

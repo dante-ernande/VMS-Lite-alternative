@@ -6,7 +6,7 @@ use chrono::{Duration as CDur, Local, Timelike};
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Layout, Margin, Rect, RichText, Sense, Stroke, Ui};
 
 use crate::app::{App, EvKind, Tab};
-use crate::config::{ChannelRef, Device, DeviceKind, RTSP_PRESETS};
+use crate::config::{ChannelRef, Device, DeviceKind, MAX_HEIGHTS, RTSP_PRESETS};
 use crate::live::{card, section_title};
 use crate::theme::{semi, ACCENTS};
 
@@ -161,6 +161,16 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
                     }
                 }
                 ui.separator();
+                let snd = app.cfg.audio_playback;
+                let tip = if (app.player.speed - 1.0).abs() < 0.01 { "Som da gravação" } else { "O som toca só na velocidade 1×" };
+                if ui.selectable_label(snd, if snd { "🔊 Som" } else { "🔇 Som" }).on_hover_text(tip).clicked() {
+                    app.cfg.audio_playback = !snd;
+                    app.mark_dirty();
+                    if let (Some(i), true) = (app.player.cur, app.player.handle.is_some()) {
+                        let pos = app.player.pos();
+                        app.play_file(ctx, i, pos);
+                    }
+                }
                 if ui.add(egui::Button::new("📷  Foto").min_size(vec2(0.0, 30.0))).clicked() {
                     let data = app.player.handle.as_ref().map(|h| {
                         let i = h.shared.inner.lock().unwrap();
@@ -192,7 +202,7 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
         painter.rect_filled(rect, 8.0, p.video_bg);
         let has_frame = app.player.tex.is_some() && app.player.cur.is_some();
         if let (true, Some(t)) = (has_frame, &app.player.tex) {
-            let aspect = 16.0 / 9.0;
+            let aspect = app.player.res[0] as f32 / app.player.res[1].max(1) as f32;
             let img = if rect.width() / rect.height() > aspect {
                 Rect::from_center_size(rect.center(), vec2(rect.height() * aspect, rect.height()))
             } else {
@@ -712,17 +722,53 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                     ui.add_space(12.0);
                     card(&p).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        section_title(ui, &p, "Desempenho");
+                        section_title(ui, &p, "Imagem e desempenho");
                         ui.add_space(4.0);
+                        ui.checkbox(&mut app.cfg.best_quality, "Sempre abrir as câmeras na melhor resolução (fluxo principal)");
+                        ui.add_enabled_ui(!app.cfg.best_quality, |ui| {
+                            ui.checkbox(&mut app.cfg.auto_substream, "Mosaico usa o fluxo leve; tela única usa alta qualidade");
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Resolução do fluxo principal");
+                            let cur = MAX_HEIGHTS.iter().find(|(h, _)| *h == app.cfg.max_height).map(|x| x.1).unwrap_or("Nativa");
+                            egui::ComboBox::from_id_salt("max_h").selected_text(cur).show_ui(ui, |ui| {
+                                for (h, n) in MAX_HEIGHTS {
+                                    ui.selectable_value(&mut app.cfg.max_height, *h, *n);
+                                }
+                            });
+                        });
+                        ui.label(
+                            RichText::new("Nativa = a imagem exatamente como a câmera envia (ideal para zoom digital). Com muitas câmeras abertas, um limite alivia o processador.")
+                                .size(12.0)
+                                .color(p.dim),
+                        );
                         ui.checkbox(&mut app.cfg.hwaccel, "Usar a placa de vídeo para decodificar (recomendado)");
-                        ui.checkbox(&mut app.cfg.auto_substream, "Mosaico usa o fluxo leve; tela única usa alta qualidade");
-                        ui.checkbox(&mut app.cfg.single_1080, "Tela única em 1080p (padrão: 720p)");
                         ui.checkbox(&mut app.cfg.fill_tiles, "Preencher as telas do mosaico (corta um pouco as bordas)");
                         ui.horizontal(|ui| {
                             ui.label("Limite de quadros no mosaico");
                             ui.add(egui::Slider::new(&mut app.cfg.grid_fps, 0..=30).suffix(" qps"));
                         });
-                        ui.label(RichText::new("0 = sem limite. Valores menores economizam processador.").size(12.0).color(p.dim));
+                        ui.label(RichText::new("Vale para o fluxo leve. 0 = sem limite. Valores menores economizam processador.").size(12.0).color(p.dim));
+                    });
+                    ui.add_space(12.0);
+                    card(&p).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        section_title(ui, &p, "Som");
+                        ui.add_space(4.0);
+                        ui.checkbox(&mut app.cfg.audio_auto, "Ligar o som automaticamente ao ampliar uma câmera");
+                        ui.checkbox(&mut app.cfg.audio_playback, "Tocar o som das gravações (velocidade 1×)");
+                        ui.horizontal(|ui| {
+                            ui.label("Volume");
+                            let mut v = app.cfg.audio_volume * 100.0;
+                            if ui.add(egui::Slider::new(&mut v, 0.0..=150.0).suffix("%").integer()).changed() {
+                                app.cfg.audio_volume = v / 100.0;
+                            }
+                        });
+                        ui.label(
+                            RichText::new("Só uma câmera toca por vez. No Ao vivo use o ícone 🔊 da tela, o botão Som ou a tecla M.")
+                                .size(12.0)
+                                .color(p.dim),
+                        );
                     });
                     ui.add_space(12.0);
                     card(&p).show(ui, |ui| {
@@ -811,7 +857,7 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                         }
                         ui.add_space(6.0);
                         ui.label(RichText::new(format!("Configuração salva em {}", crate::config::Config::path().display())).size(12.0).color(p.dim));
-                        ui.label(RichText::new("VMS Lite 1.0 · local, sem nuvem").size(12.0).color(p.dim));
+                        ui.label(RichText::new(format!("VMS Lite {} · local, sem nuvem", env!("CARGO_PKG_VERSION"))).size(12.0).color(p.dim));
                     });
                 });
             });
