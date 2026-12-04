@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
@@ -13,6 +14,7 @@ use crate::config::{ChannelRef, Config, Device, DeviceKind};
 use crate::onvif::{self, Found, PtzCmd, PtzJob};
 use crate::theme::Pal;
 use crate::video::{self, Handle, Recorder, Source, Spec, Status};
+use crate::i18n::tr;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -36,12 +38,12 @@ pub enum EvKind {
 impl EvKind {
     pub fn label(self) -> &'static str {
         match self {
-            EvKind::Motion => "Movimento",
-            EvKind::Connection => "Conexão",
-            EvKind::Record => "Gravação",
-            EvKind::Snapshot => "Foto",
+            EvKind::Motion => crate::i18n::tr("Movimento"),
+            EvKind::Connection => crate::i18n::tr("Conexão"),
+            EvKind::Record => crate::i18n::tr("Gravação"),
+            EvKind::Snapshot => crate::i18n::tr("Foto"),
             EvKind::Ptz => "PTZ",
-            EvKind::System => "Sistema",
+            EvKind::System => crate::i18n::tr("Sistema"),
         }
     }
     pub fn color(self, p: &Pal) -> Color32 {
@@ -73,6 +75,9 @@ pub struct LiveStream {
     pub last_status: Status,
     pub motion_seen: Option<Instant>,
     pub main: bool,
+    /// Uso de CPU / memória do ffmpeg deste fluxo.
+    pub cpu: crate::perf::CpuMeter,
+    pub mem_mb: f32,
 }
 
 /// Zoom digital de uma tela: fator e centro (em coordenadas da imagem, 0..1).
@@ -86,6 +91,11 @@ pub struct DZoom {
 pub const ZOOM_MAX: f32 = 8.0;
 
 pub struct TileView {
+    /// Fonte do quadro (desenhada na GPU por `gpu::paint`).
+    pub src: Arc<video::Shared>,
+    /// Já chegou ao menos um quadro.
+    pub has_frame: bool,
+    /// Textura RGB — só no modo de compatibilidade (sem shader).
     pub tex: Option<egui::TextureId>,
     pub status: Status,
     pub fps: f32,
@@ -117,6 +127,8 @@ pub struct Player {
     pub audio: Option<AudioHandle>,
     /// Resolução do vídeo em reprodução.
     pub res: [usize; 2],
+    /// Último quadro exibido (continua na tela durante a pausa).
+    pub last_src: Option<Arc<video::Shared>>,
 }
 
 /// Som ao vivo de uma câmera.
@@ -154,6 +166,8 @@ pub struct App {
     pub maximized: Option<usize>,
     pub immersive: bool,
     pub tile_quality: [u8; 16],
+    /// Limite de resolução usado por tela no último quadro (ver `want_cap`).
+    pub tile_cap: [u32; 16],
     pub zoom: HashMap<usize, DZoom>,
     pub streams: HashMap<String, LiveStream>,
     pub recorders: HashMap<ChannelRef, Recorder>,
@@ -205,6 +219,27 @@ pub struct App {
     pub audio_is_auto: bool,
     /// Câmera em destaque no último quadro (tela única ou ampliada).
     pub last_focus: Option<ChannelRef>,
+    /// Medições de desempenho (atualizadas 1×/s).
+    pub perf: Perf,
+    /// Janelas auxiliares.
+    pub show_perf: bool,
+    pub show_help: bool,
+    /// Tela ampliada em cada janela separada (índice da visualização → tela).
+    pub popout_max: HashMap<usize, Option<usize>>,
+    /// Ícone na bandeja (não existe no modo --screenshot).
+    pub tray: Option<crate::tray::Tray>,
+    /// Iniciado com --minimized (início com o Windows): vai para a bandeja.
+    pub start_in_tray: bool,
+    pub tray_hint_shown: bool,
+}
+
+#[derive(Default)]
+pub struct Perf {
+    pub last: Option<Instant>,
+    pub app: crate::perf::CpuMeter,
+    pub app_mem: f32,
+    pub audio: crate::perf::CpuMeter,
+    pub rec: HashMap<ChannelRef, crate::perf::CpuMeter>,
 }
 
 /// Identificadores de layout exibidos na barra inferior.
@@ -218,16 +253,16 @@ pub fn layout_count(id: usize) -> usize {
 
 pub fn layout_name(id: usize) -> &'static str {
     match id {
-        1 => "1 tela",
-        2 => "2 telas lado a lado",
-        102 => "2 telas empilhadas (ideal p/ câmera dupla ou panorâmica)",
-        103 => "1 larga + 2 (câmera dupla em destaque)",
-        105 => "1 larga + 4 (câmera dupla em destaque)",
-        4 => "4 telas",
-        6 => "1 grande + 5",
-        8 => "1 grande + 7",
-        9 => "9 telas",
-        _ => "16 telas",
+        1 => crate::i18n::tr("1 tela"),
+        2 => crate::i18n::tr("2 telas lado a lado"),
+        102 => crate::i18n::tr("2 telas empilhadas (ideal p/ câmera dupla ou panorâmica)"),
+        103 => crate::i18n::tr("1 larga + 2 (câmera dupla em destaque)"),
+        105 => crate::i18n::tr("1 larga + 4 (câmera dupla em destaque)"),
+        4 => crate::i18n::tr("4 telas"),
+        6 => crate::i18n::tr("1 grande + 5"),
+        8 => crate::i18n::tr("1 grande + 7"),
+        9 => crate::i18n::tr("9 telas"),
+        _ => crate::i18n::tr("16 telas"),
     }
 }
 
@@ -277,10 +312,24 @@ pub fn layout_cells(id: usize) -> Vec<(f32, f32, f32, f32)> {
     }
 }
 
+fn i420_len_ok(buf: &[u8], w: usize, h: usize) -> bool {
+    w > 0 && h > 0 && buf.len() >= video::i420_len(w, h)
+}
+
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, shot: Option<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, shot: Option<PathBuf>, minimized: bool) -> Self {
         crate::theme::install_fonts(&cc.egui_ctx);
-        let cfg = if shot.is_some() { Config::default() } else { Config::load() };
+        // no modo --screenshot o idioma vem de VMS_LITE_LANG (e vale para os
+        // nomes de exemplo da configuração padrão)
+        let shot_lang = shot.as_ref().and_then(|_| std::env::var("VMS_LITE_LANG").ok());
+        if let Some(l) = &shot_lang {
+            crate::i18n::set(l);
+        }
+        let mut cfg = if shot.is_some() { Config::default() } else { Config::load() };
+        if let Some(l) = shot_lang {
+            cfg.lang = l;
+        }
+        crate::i18n::set(&cfg.lang);
         let pal = Pal::new(cfg.dark, cfg.accent);
         pal.apply(&cc.egui_ctx);
         let (ptz_res_tx, ptz_rx) = std::sync::mpsc::channel();
@@ -294,6 +343,7 @@ impl App {
             maximized: None,
             immersive: false,
             tile_quality: [0; 16],
+            tile_cap: [0; 16],
             zoom: HashMap::new(),
             streams: HashMap::new(),
             recorders: HashMap::new(),
@@ -344,6 +394,7 @@ impl App {
                 paused: false,
                 audio: None,
                 res: [1280, 720],
+                last_src: None,
             },
             durations: HashMap::new(),
             probing: HashSet::new(),
@@ -356,6 +407,13 @@ impl App {
             audio_want: None,
             audio_is_auto: false,
             last_focus: None,
+            perf: Perf::default(),
+            show_perf: false,
+            show_help: false,
+            popout_max: HashMap::new(),
+            tray: None,
+            start_in_tray: false,
+            tray_hint_shown: false,
             cfg,
         };
         app.cfg.normalize();
@@ -380,7 +438,19 @@ impl App {
                 _ => Tab::Live,
             };
         }
-        app.log(EvKind::System, None, "VMS Lite iniciado");
+        match std::env::var("VMS_LITE_PANEL").as_deref() {
+            Ok("perf") => app.show_perf = true,
+            Ok("help") => app.show_help = true,
+            _ => {}
+        }
+        if app.shot.is_none() {
+            crate::i18n::set(&app.cfg.lang);
+            app.tray = Some(crate::tray::Tray::new(&cc.egui_ctx, (tr("Abrir o VMS Lite"), tr("Sair"))));
+            app.start_in_tray = minimized;
+            // a configuração segue o que está de fato no registro do Windows
+            app.cfg.autostart = crate::tray::autostart_enabled();
+        }
+        app.log(EvKind::System, None, tr("VMS Lite iniciado"));
         app.unseen_events = 0;
         app
     }
@@ -452,7 +522,7 @@ impl App {
 
     pub fn add_view(&mut self) {
         let n = self.cfg.views.len() + 1;
-        self.cfg.views.push(crate::config::View { name: format!("Visualização {n}"), layout: 4, tiles: vec![None; 16] });
+        self.cfg.views.push(crate::config::View { name: crate::i18n::trf("Visualização {}", &[&n]), layout: 4, tiles: vec![None; 16] });
         self.switch_view(self.cfg.views.len() - 1);
     }
 
@@ -469,6 +539,14 @@ impl App {
         if self.cfg.active_view > k {
             self.cfg.active_view -= 1;
         }
+        // janelas separadas apontam por índice
+        self.cfg.popouts.retain(|x| *x != k);
+        for x in self.cfg.popouts.iter_mut() {
+            if *x > k {
+                *x -= 1;
+            }
+        }
+        self.popout_max.clear();
         self.mark_dirty();
     }
 
@@ -498,7 +576,10 @@ impl App {
     }
 
     pub fn tile_main(&self, i: usize) -> bool {
-        match self.tile_quality[i.min(15)] {
+        // ajuste da tela (menu) > ajuste da câmera > padrão
+        let per_cam = self.tile_cam(i).map(|c| self.cfg.chan(c).quality).unwrap_or(0);
+        let q = if self.tile_quality[i.min(15)] != 0 { self.tile_quality[i.min(15)] } else { per_cam };
+        match q {
             1 => true,
             2 => false,
             _ => {
@@ -511,6 +592,24 @@ impl App {
         }
     }
 
+    /// Layout e câmeras de uma visualização (a ativa vive em `cfg.tiles`).
+    pub fn view_tiles(&self, k: usize) -> (usize, Vec<Option<ChannelRef>>) {
+        if k == self.cfg.active_view {
+            (self.cfg.layout, self.cfg.tiles.clone())
+        } else {
+            self.cfg.views.get(k).map(|v| (v.layout, v.tiles.clone())).unwrap_or((4, vec![None; 16]))
+        }
+    }
+
+    /// Fluxo principal? Para telas fora do mosaico principal (janelas separadas).
+    pub fn cam_main(&self, c: ChannelRef, tiles_shown: usize) -> bool {
+        match self.cfg.chan(c).quality {
+            1 => true,
+            2 => false,
+            _ => self.cfg.best_quality || !self.cfg.auto_substream || tiles_shown <= 2,
+        }
+    }
+
     pub fn visible_tiles(&self) -> Vec<usize> {
         match self.maximized {
             Some(m) => vec![m],
@@ -518,7 +617,31 @@ impl App {
         }
     }
 
-    fn stream_spec(&self, c: ChannelRef, main: bool) -> Option<(String, Spec)> {
+    /// Limite de altura para o fluxo principal de uma tela. Nos layouts com
+    /// muitas telas (6+) e com "resolução adaptativa" ligada, decodifica só o
+    /// necessário para o tamanho da tela; ampliada, com zoom ou em layouts de
+    /// até 4 telas usa a resolução nativa (ou o limite das Configurações).
+    pub fn want_cap(&self, i: usize, tile_px_h: f32) -> u32 {
+        let small_tiles = self.maximized.is_none() && self.tile_count() >= 6;
+        self.cap_for(small_tiles && self.tile_zoom(i, self.tile_cam(i)).is_none(), tile_px_h)
+    }
+
+    /// Ver `want_cap`: `small` = tela pequena num layout de 6+ telas, sem zoom.
+    pub fn cap_for(&self, small: bool, tile_px_h: f32) -> u32 {
+        let base = self.cfg.max_height;
+        if !self.cfg.adaptive_res || !small {
+            return base;
+        }
+        let need = tile_px_h * 1.25;
+        let step = [720u32, 1080, 1440, 2160].into_iter().find(|s| *s as f32 >= need).unwrap_or(0);
+        match (base, step) {
+            (0, s) => s,
+            (b, 0) => b,
+            (b, s) => b.min(s),
+        }
+    }
+
+    fn stream_spec(&self, c: ChannelRef, main: bool, cap: u32) -> Option<(String, Spec)> {
         let d = self.cfg.device(c.device)?;
         let sens = if self.cfg.motion_enabled { self.cfg.motion_sensitivity.max(0.01) } else { 0.0 };
         Some(match d.kind {
@@ -541,7 +664,7 @@ impl App {
                 let url = d.rtsp_url(c.ch, main);
                 // fluxo principal: resolução nativa (ou o limite escolhido);
                 // fluxo secundário: já é pequeno, decodifica como vem
-                let (max_h, fps) = if main { (self.cfg.max_height, 0) } else { (0, self.cfg.grid_fps) };
+                let (max_h, fps) = if main { (cap, 0) } else { (0, self.cfg.grid_fps) };
                 (
                     format!("{url}|{max_h}|{fps}|{}|{}", self.cfg.hwaccel, self.cfg.ffmpeg),
                     Spec {
@@ -559,8 +682,8 @@ impl App {
     }
 
     /// Garante que o fluxo exista e devolve sua chave.
-    pub fn touch_stream(&mut self, ctx: &egui::Context, c: ChannelRef, main: bool) -> Option<String> {
-        let (key, spec) = self.stream_spec(c, main)?;
+    pub fn touch_stream(&mut self, ctx: &egui::Context, c: ChannelRef, main: bool, cap: u32) -> Option<String> {
+        let (key, spec) = self.stream_spec(c, main, cap)?;
         let now = Instant::now();
         if let Some(s) = self.streams.get_mut(&key) {
             s.last_used = now;
@@ -568,7 +691,18 @@ impl App {
             let handle = video::start(spec, ctx.clone());
             self.streams.insert(
                 key.clone(),
-                LiveStream { handle, cam: c, last_used: now, tex: None, tex_seq: 0, last_status: Status::Connecting, motion_seen: None, main },
+                LiveStream {
+                    handle,
+                    cam: c,
+                    last_used: now,
+                    tex: None,
+                    tex_seq: 0,
+                    last_status: Status::Connecting,
+                    motion_seen: None,
+                    main,
+                    cpu: Default::default(),
+                    mem_mb: 0.0,
+                },
             );
         }
         Some(key)
@@ -579,8 +713,10 @@ impl App {
         let s = self.streams.get_mut(key)?;
         let inner = s.handle.shared.inner.lock().ok()?;
         let status = inner.status.clone();
-        if inner.seq != s.tex_seq && !inner.rgb.is_empty() && inner.rgb.len() == inner.w * inner.h * 3 {
-            let img = egui::ColorImage::from_rgb([inner.w, inner.h], &inner.rgb);
+        // modo de compatibilidade: converte na CPU quando não há shader
+        if !crate::gpu::available() && inner.seq != s.tex_seq && inner.buf.len() >= video::i420_len(inner.w, inner.h) && inner.seq > 0 {
+            let rgb = video::i420_to_rgb(&inner.buf, inner.w, inner.h, inner.full_range, inner.bt709);
+            let img = egui::ColorImage::from_rgb([inner.w, inner.h], &rgb);
             match &mut s.tex {
                 Some(t) => t.set(img, TextureOptions::LINEAR),
                 None => s.tex = Some(ctx.load_texture(key, img, TextureOptions::LINEAR)),
@@ -589,6 +725,8 @@ impl App {
         }
         let motion = inner.motion_at.map(|t| t.elapsed() < Duration::from_secs(3)).unwrap_or(false);
         let v = TileView {
+            src: s.handle.shared.clone(),
+            has_frame: inner.seq > 0,
             tex: if inner.seq > 0 { s.tex.as_ref().map(|t| t.id()) } else { None },
             status,
             fps: inner.fps,
@@ -596,6 +734,22 @@ impl App {
             res: [inner.w, inner.h],
         };
         Some(v)
+    }
+
+    /// Outro fluxo já com imagem da mesma câmera — exibido enquanto o novo
+    /// (outra resolução/qualidade) conecta, para não piscar a tela preta.
+    pub fn fallback_view(&mut self, ctx: &egui::Context, c: ChannelRef, except: &str) -> Option<TileView> {
+        let key = self
+            .streams
+            .iter()
+            .filter(|(k, s)| s.cam == c && k.as_str() != except)
+            .filter(|(_, s)| s.handle.shared.inner.lock().map(|i| i.seq > 0 && i.status == Status::Live).unwrap_or(false))
+            .map(|(k, _)| k.clone())
+            .next()?;
+        if let Some(s) = self.streams.get_mut(&key) {
+            s.last_used = Instant::now();
+        }
+        self.view(ctx, &key)
     }
 
     pub fn cam_stream_key(&self, c: ChannelRef) -> Option<&String> {
@@ -623,7 +777,8 @@ impl App {
         for i in self.visible_tiles() {
             if let Some(c) = self.tile_cam(i) {
                 let main = self.tile_main(i);
-                self.touch_stream(ctx, c, main);
+                let cap = self.tile_cap[i.min(15)];
+                self.touch_stream(ctx, c, main, cap);
             }
         }
     }
@@ -642,11 +797,11 @@ impl App {
             let st = inner.status.clone();
             if st != s.last_status {
                 match (&s.last_status, &st) {
-                    (Status::Connecting, Status::Live) => evs.push((EvKind::Connection, s.cam, "Conectada".into())),
-                    (Status::Error(_), Status::Live) => evs.push((EvKind::Connection, s.cam, "Reconectada".into())),
-                    (Status::Live, Status::Error(e)) => evs.push((EvKind::Connection, s.cam, format!("Conexão perdida: {e}"))),
+                    (Status::Connecting, Status::Live) => evs.push((EvKind::Connection, s.cam, tr("Conectada").into())),
+                    (Status::Error(_), Status::Live) => evs.push((EvKind::Connection, s.cam, tr("Reconectada").into())),
+                    (Status::Live, Status::Error(e)) => evs.push((EvKind::Connection, s.cam, crate::i18n::trf("Conexão perdida: {}", &[&e]))),
                     (Status::Connecting, Status::Error(e)) => {
-                        evs.push((EvKind::Connection, s.cam, format!("Falha ao conectar: {e}")))
+                        evs.push((EvKind::Connection, s.cam, crate::i18n::trf("Falha ao conectar: {}", &[&e])))
                     }
                     _ => {}
                 }
@@ -676,7 +831,7 @@ impl App {
             let fresh = self.motion_last.get(&c).map(|t| t.elapsed() > Duration::from_secs(20)).unwrap_or(true);
             if fresh {
                 self.motion_last.insert(c, Instant::now());
-                self.log(EvKind::Motion, Some(c), "Movimento detectado");
+                self.log(EvKind::Motion, Some(c), crate::i18n::tr("Movimento detectado"));
             }
             if self.cfg.motion_record {
                 if let Some(d) = self.cfg.device(c.device) {
@@ -698,7 +853,7 @@ impl App {
     pub fn toggle_record(&mut self, c: ChannelRef) {
         let Some(d) = self.cfg.device(c.device) else { return };
         if d.kind == DeviceKind::Demo {
-            self.toast("Gravação disponível só em câmeras reais");
+            self.toast(tr("Gravação disponível só em câmeras reais"));
             return;
         }
         if self.manual_rec.remove(&c) {
@@ -723,7 +878,7 @@ impl App {
             if let Some(r) = self.recorders.remove(&c) {
                 let secs = r.started.elapsed().as_secs();
                 drop(r);
-                self.log(EvKind::Record, Some(c), format!("Gravação encerrada ({} min {} s)", secs / 60, secs % 60));
+                self.log(EvKind::Record, Some(c), crate::i18n::trf("Gravação encerrada ({} min {} s)", &[&(secs / 60), &(secs % 60)]));
             }
         }
         for c in wanted {
@@ -732,7 +887,7 @@ impl App {
                 continue;
             }
             if self.recorders.remove(&c).is_some() {
-                self.log(EvKind::Record, Some(c), "Gravação interrompida — tentando de novo");
+                self.log(EvKind::Record, Some(c), crate::i18n::tr("Gravação interrompida — tentando de novo"));
                 self.rec_retry.insert(c, now + Duration::from_secs(5));
             }
             if self.rec_retry.get(&c).map(|t| *t > now).unwrap_or(false) {
@@ -744,12 +899,12 @@ impl App {
             match Recorder::start(&self.cfg.ffmpeg, &url, &dir, self.cfg.segment_minutes) {
                 Ok(r) => {
                     self.recorders.insert(c, r);
-                    let why = if self.manual_rec.contains(&c) { "Gravação iniciada" } else { "Gravação por movimento iniciada" };
+                    let why = if self.manual_rec.contains(&c) { crate::i18n::tr("Gravação iniciada") } else { crate::i18n::tr("Gravação por movimento iniciada") };
                     self.log(EvKind::Record, Some(c), why);
                 }
                 Err(e) => {
                     self.rec_retry.insert(c, now + Duration::from_secs(15));
-                    self.log(EvKind::Record, Some(c), format!("Não foi possível gravar: {e}"));
+                    self.log(EvKind::Record, Some(c), crate::i18n::trf("Não foi possível gravar: {}", &[&e]));
                 }
             }
         }
@@ -759,23 +914,30 @@ impl App {
 
     pub fn snapshot(&mut self, c: ChannelRef) {
         let Some(key) = self.cam_stream_key(c).cloned() else {
-            self.toast("Abra a câmera no mosaico para tirar uma foto");
+            self.toast(tr("Abra a câmera no mosaico para tirar uma foto"));
             return;
         };
         let Some(s) = self.streams.get(&key) else { return };
-        let (rgb, w, h) = {
-            let i = s.handle.shared.inner.lock().unwrap();
-            (i.rgb.clone(), i.w, i.h)
-        };
+        let shared = s.handle.shared.clone();
         let name = self.cfg.channel_name(c);
-        self.save_png(rgb, w, h, name);
+        let ch = self.cfg.chan(c);
+        self.save_frame(&shared, name, ch.rotate, ch.mirror);
     }
 
-    pub fn save_png(&mut self, rgb: Vec<u8>, w: usize, h: usize, name: String) {
-        if rgb.len() != w * h * 3 || rgb.is_empty() {
-            self.toast("Ainda sem imagem para salvar");
-            return;
+    /// Salva o quadro atual de `src` como PNG (convertido e girado em segundo plano).
+    pub fn save_frame(&mut self, src: &video::Shared, name: String, rotate: u8, mirror: bool) {
+        let (buf, w, h, full, bt709) = {
+            let i = src.inner.lock().unwrap();
+            (i.buf.clone(), i.w, i.h, i.full_range, i.bt709)
+        };
+        if i420_len_ok(&buf, w, h) {
+            self.save_png(buf, w, h, (full, bt709, rotate, mirror), name);
+        } else {
+            self.toast(tr("Ainda sem imagem para salvar"));
         }
+    }
+
+    fn save_png(&mut self, i420: Vec<u8>, w: usize, h: usize, (full, bt709, rotate, mirror): (bool, bool, u8, bool), name: String) {
         let dir = self.cfg.snapshot_dir.clone();
         let tx = self.bg_tx.clone();
         let safe: String = name.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
@@ -783,7 +945,17 @@ impl App {
         std::thread::spawn(move || {
             let r = (|| -> Result<PathBuf, String> {
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                let img = image::RgbImage::from_raw(w as u32, h as u32, rgb).ok_or("imagem inválida")?;
+                let rgb = video::i420_to_rgb(&i420, w, h, full, bt709);
+                let mut img = image::RgbImage::from_raw(w as u32, h as u32, rgb).ok_or("imagem inválida")?;
+                if mirror {
+                    image::imageops::flip_horizontal_in_place(&mut img);
+                }
+                img = match rotate % 4 {
+                    1 => image::imageops::rotate90(&img),
+                    2 => image::imageops::rotate180(&img),
+                    3 => image::imageops::rotate270(&img),
+                    _ => img,
+                };
                 img.save(&file).map_err(|e| e.to_string())?;
                 Ok(file)
             })();
@@ -810,6 +982,64 @@ impl App {
         let _ = self.ptz_tx.send(PtzJob { device: d, ch: c.ch, cmd });
     }
 
+    // ------------------------------------------------------------ bandeja
+
+    fn tray_tick(&mut self, ctx: &egui::Context) {
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let hidden = self.tray.as_ref().map(|t| t.is_hidden()).unwrap_or(false);
+        // sem nada visível, os quadros não pedem redesenho (economiza GPU/CPU);
+        // a lógica (movimento, gravação, eventos) segue em ritmo de 0,5 s
+        let visible = !(minimized || hidden) || !self.cfg.popouts.is_empty();
+        crate::video::REPAINT.store(visible, std::sync::atomic::Ordering::Relaxed);
+        if !visible {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+        let Some(tray) = &self.tray else { return };
+        if self.start_in_tray && self.frame > 5 {
+            self.start_in_tray = false;
+            tray.hide();
+        }
+        let quitting = tray.quit.load(std::sync::atomic::Ordering::Relaxed);
+        if ctx.input(|i| i.viewport().close_requested()) && self.cfg.tray && !quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            tray.hide();
+            if !self.tray_hint_shown {
+                self.tray_hint_shown = true;
+                self.log(EvKind::System, None, crate::i18n::tr("Janela fechada: o VMS Lite continua na bandeja (clique no ícone para abrir; Sair no menu dele)"));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ desempenho
+
+    fn sample_perf(&mut self) {
+        if self.perf.last.map(|t| t.elapsed() < Duration::from_secs(1)).unwrap_or(false) {
+            return;
+        }
+        self.perf.last = Some(Instant::now());
+        self.perf.app.sample(crate::perf::self_ticks());
+        self.perf.app_mem = crate::perf::self_mem_mb().unwrap_or(0.0);
+        for s in self.streams.values_mut() {
+            let (t, m) = s.handle.shared.proc_usage();
+            s.cpu.sample(t);
+            s.mem_mb = m.unwrap_or(0.0);
+        }
+        let at = self.live_audio.as_ref().and_then(|a| a.handle.shared.cpu_ticks());
+        self.perf.audio.sample(at);
+        self.perf.rec.retain(|c, _| self.recorders.contains_key(c));
+        for (c, r) in &self.recorders {
+            self.perf.rec.entry(*c).or_default().sample(r.cpu_ticks());
+        }
+    }
+
+    /// CPU total: app + todos os processos ffmpeg.
+    pub fn total_cpu(&self) -> f32 {
+        self.perf.app.pct
+            + self.streams.values().map(|s| s.cpu.pct).sum::<f32>()
+            + self.perf.audio.pct
+            + self.perf.rec.values().map(|m| m.pct).sum::<f32>()
+    }
+
     // ------------------------------------------------------------ som
 
     /// Câmera em destaque: a única do mosaico ou a ampliada.
@@ -827,7 +1057,7 @@ impl App {
             self.audio_want = None;
         } else {
             if self.cfg.device(c.device).map(|d| d.kind == DeviceKind::Demo).unwrap_or(false) {
-                self.toast("A câmera de demonstração não tem som");
+                self.toast(tr("A câmera de demonstração não tem som"));
                 return;
             }
             self.audio_want = Some(c);
@@ -977,7 +1207,9 @@ impl App {
             sens: 0.0,
         };
         self.player.audio = None;
-        self.player.handle = Some(video::start(spec, ctx.clone()));
+        let h = video::start(spec, ctx.clone());
+        self.player.last_src = Some(h.shared.clone());
+        self.player.handle = Some(h);
         if self.cfg.audio_playback && (self.player.speed - 1.0).abs() < 0.01 {
             let src = AudioSource::File { path, offset };
             self.player.audio = Some(audio::start(self.cfg.ffmpeg.clone(), src, self.cfg.audio_volume, ctx.clone()));
@@ -1006,12 +1238,13 @@ impl App {
         }
         match target {
             Some((i, off)) => self.play_file(ctx, i, off),
-            None => self.toast("Nenhuma gravação neste horário"),
+            None => self.toast(tr("Nenhuma gravação neste horário")),
         }
     }
 
     pub fn stop_player(&mut self) {
         self.player.handle = None;
+        self.player.last_src = None;
         self.player.audio = None;
         self.player.cur = None;
         self.player.base = 0.0;
@@ -1022,11 +1255,14 @@ impl App {
         let mut ended = false;
         if let Some(h) = &self.player.handle {
             let inner = h.shared.inner.lock().unwrap();
-            if inner.seq != self.player.tex_seq && inner.rgb.len() == inner.w * inner.h * 3 && !inner.rgb.is_empty() {
-                let img = egui::ColorImage::from_rgb([inner.w, inner.h], &inner.rgb);
-                match &mut self.player.tex {
-                    Some(t) => t.set(img, TextureOptions::LINEAR),
-                    None => self.player.tex = Some(ctx.load_texture("player", img, TextureOptions::LINEAR)),
+            if inner.seq != self.player.tex_seq && inner.seq > 0 && i420_len_ok(&inner.buf, inner.w, inner.h) {
+                if !crate::gpu::available() {
+                    let rgb = video::i420_to_rgb(&inner.buf, inner.w, inner.h, inner.full_range, inner.bt709);
+                    let img = egui::ColorImage::from_rgb([inner.w, inner.h], &rgb);
+                    match &mut self.player.tex {
+                        Some(t) => t.set(img, TextureOptions::LINEAR),
+                        None => self.player.tex = Some(ctx.load_texture("player", img, TextureOptions::LINEAR)),
+                    }
                 }
                 self.player.tex_seq = inner.seq;
                 self.player.res = [inner.w, inner.h];
@@ -1070,19 +1306,19 @@ impl App {
                     self.discovering = false;
                     let n = v.len();
                     self.found = Some(v);
-                    self.log(EvKind::System, None, format!("Busca na rede: {n} câmera(s) ONVIF encontrada(s)"));
+                    self.log(EvKind::System, None, crate::i18n::trf("Busca na rede: {} câmera(s) ONVIF encontrada(s)", &[&n]));
                 }
                 Bg::Snapshot(r, name) => match r {
                     Ok(p) => {
                         let f = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                        self.toast(format!("Foto salva: {f}"));
-                        let ev = Event { time: Local::now(), kind: EvKind::Snapshot, cam: None, source: name, text: format!("Foto salva ({f})") };
+                        self.toast(crate::i18n::trf("Foto salva: {}", &[&f]));
+                        let ev = Event { time: Local::now(), kind: EvKind::Snapshot, cam: None, source: name, text: crate::i18n::trf("Foto salva ({})", &[&f]) };
                         self.events.push_front(ev);
                         if self.tab != Tab::Events {
                             self.unseen_events += 1;
                         }
                     }
-                    Err(e) => self.toast(format!("Erro ao salvar foto: {e}")),
+                    Err(e) => self.toast(crate::i18n::trf("Erro ao salvar foto: {}", &[&e])),
                 },
                 Bg::Duration(p, d) => {
                     self.probing.remove(&p);
@@ -1159,7 +1395,7 @@ impl App {
             self.stop_player();
             self.player.scanned = None;
         }
-        self.log(EvKind::System, None, format!("Dispositivo removido: {name}"));
+        self.log(EvKind::System, None, crate::i18n::trf("Dispositivo removido: {}", &[&name]));
         self.mark_dirty();
     }
 
@@ -1223,7 +1459,12 @@ impl eframe::App for App {
         }
 
         // atalhos
-        let (f11, esc) = ctx.input(|i| (i.key_pressed(egui::Key::F11), i.key_pressed(egui::Key::Escape)));
+        crate::i18n::set(&self.cfg.lang);
+        self.tray_tick(ctx);
+        let (f11, esc, f1) = ctx.input(|i| (i.key_pressed(egui::Key::F11), i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::F1)));
+        if f1 {
+            self.show_help = !self.show_help;
+        }
         if f11 {
             self.immersive = !self.immersive;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.immersive));
@@ -1245,6 +1486,9 @@ impl eframe::App for App {
             Tab::Events => crate::pages::events(self, ctx),
             Tab::Settings => crate::pages::settings(self, ctx),
         }
+        crate::panels::popout_windows(self, ctx);
+        crate::panels::perf_window(self, ctx);
+        crate::panels::help_window(self, ctx);
         crate::live::toast_overlay(self, ctx);
 
         self.keep_grid_alive(ctx);
@@ -1259,6 +1503,7 @@ impl eframe::App for App {
         self.watch_streams();
         self.manage_recorders();
         self.manage_audio(ctx);
+        self.sample_perf();
 
         if !self.recorders.is_empty() || !self.auto_rec.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(500));

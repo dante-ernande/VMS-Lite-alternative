@@ -82,7 +82,7 @@ fn post(host: &str, port: u16, path: &str, xml: &str) -> Result<String, String> 
     if status_ok {
         Ok(body)
     } else if text.contains(" 401") || body.contains("NotAuthorized") {
-        Err("acesso negado (usuário/senha)".into())
+        Err(crate::i18n::tr("acesso negado (usuário/senha)").into())
     } else if text.is_empty() {
         Err("sem resposta".into())
     } else {
@@ -124,7 +124,7 @@ fn connect(d: &Device) -> Result<Session, String> {
     let media = between(&caps, "Media>", "XAddr>", "<")
         .map(url_path)
         .unwrap_or_else(|| "/onvif/media_service".into());
-    let ptz_path = ptz.ok_or("esta câmera não informa suporte a PTZ")?;
+    let ptz_path = ptz.ok_or(crate::i18n::tr("esta câmera não informa suporte a PTZ"))?;
     let prof = post(&d.host, d.onvif_port, &media, &envelope(&d.user, &d.password, "<trt:GetProfiles/>"))?;
     let mut tokens = Vec::new();
     let mut rest = prof.as_str();
@@ -143,7 +143,7 @@ fn connect(d: &Device) -> Result<Session, String> {
         }
     }
     if tokens.is_empty() {
-        return Err("nenhum perfil de mídia encontrado".into());
+        return Err(crate::i18n::tr("nenhum perfil de mídia encontrado").into());
     }
     Ok(Session { ptz_path, tokens })
 }
@@ -181,7 +181,7 @@ pub fn spawn_worker(results: Sender<String>) -> Sender<PtzJob> {
                             cache.insert(key.clone(), s);
                         }
                         Err(e) => {
-                            let _ = results.send(format!("PTZ indisponível em {}: {e}", d.name));
+                            let _ = results.send(crate::i18n::trf("PTZ indisponível em {}: {}", &[&d.name, &e]));
                             continue;
                         }
                     }
@@ -194,7 +194,7 @@ pub fn spawn_worker(results: Sender<String>) -> Sender<PtzJob> {
                     let _ = results.send(format!("PTZ {}: {e}", d.name));
                     cache.remove(&key);
                 } else if let PtzCmd::SetPreset(n) = job.cmd {
-                    let _ = results.send(format!("Posição {n} salva em {}", d.name));
+                    let _ = results.send(crate::i18n::trf("Posição {} salva em {}", &[&n, &d.name]));
                 }
             }
         })

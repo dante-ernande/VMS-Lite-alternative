@@ -40,8 +40,18 @@ Essas câmeras têm microfone, e o VMS Lite toca o som:
 - **Busca na rede**: encontra as câmeras ONVIF sozinho
 - Detecção de movimento, **ronda automática** entre as câmeras e registro de eventos
 - Tema escuro ou claro, 4 cores de destaque, tela cheia com `F11`
+- Dê nome a cada câmera, **gire ou espelhe** a imagem (câmera instalada de cabeça para baixo, por exemplo) e escolha a qualidade de cada uma
+- Interface em **português, inglês e espanhol**, com troca na hora
+- Atalhos sempre à mão com `F1`
 
 ![Configurações](shots/settings.png)
+
+### 🖥 Vários monitores e sempre ligado
+- Abra qualquer visualização em **outra janela** e arraste para o segundo monitor, com tela cheia própria
+- Feche a janela e o VMS Lite **continua na bandeja**, gravando e detectando movimento
+- Opção para **iniciar com o Windows**, já minimizado
+
+![Uma visualização aberta em outra janela](shots/popout.png)
 
 ---
 
@@ -51,11 +61,16 @@ Essas câmeras têm microfone, e o VMS Lite toca o som:
 |---|---|
 | **Linguagem** | Rust: sem coletor de lixo, sem runtime e sem Electron |
 | **Interface** | [egui](https://github.com/emilk/egui), desenhada direto na GPU (OpenGL) |
-| **Vídeo** | ffmpeg com decodificação pela placa de vídeo quando disponível |
+| **Vídeo** | ffmpeg com decodificação pela placa de vídeo quando disponível; a conversão de cor (YUV → RGB) é feita em um *shader*, também na placa de vídeo |
+| **Muitas câmeras** | com 6 telas ou mais, cada uma recebe só a resolução que cabe nela (resolução adaptativa); ao ampliar, volta à nativa |
 | **Som** | ffmpeg pede à câmera *só* a trilha de áudio, e o [cpal](https://github.com/RustAudio/cpal) toca com ~150 ms de atraso |
 | **Gravação** | cópia direta do fluxo H.264/H.265 (`-c:v copy`) |
 | **Tamanho** | executável único de ~6 MB |
 | **Privacidade** | 100% local: sem conta, sem nuvem, sem telemetria |
+
+E dá para conferir: clique no indicador "ao vivo · qps" no topo e o **painel de desempenho** mostra quanto de processador e memória cada câmera está usando.
+
+![Painel de desempenho](shots/perf.png)
 
 Também tem alguns cuidados que não aparecem na tela:
 - Reconexão automática com espera progressiva quando a câmera cai

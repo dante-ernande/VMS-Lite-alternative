@@ -49,6 +49,9 @@ impl AudioShared {
     pub fn level(&self) -> f32 {
         f32::from_bits(self.level.load(Ordering::Relaxed))
     }
+    pub fn cpu_ticks(&self) -> Option<u64> {
+        self.child.lock().ok().as_ref().and_then(|c| c.as_ref()).and_then(crate::perf::child_ticks)
+    }
     pub fn set_volume(&self, v: f32) {
         self.volume.store(v.clamp(0.0, 1.5).to_bits(), Ordering::Relaxed);
     }
@@ -227,9 +230,9 @@ fn run(sh: &Arc<AudioShared>, ffmpeg: &str, src: &AudioSource, ctx: &egui::Conte
             Ok(c) => c,
             Err(e) => {
                 let msg = if e.kind() == std::io::ErrorKind::NotFound {
-                    "ffmpeg não encontrado — ajuste em Configurações".to_string()
+                    crate::i18n::tr("ffmpeg não encontrado — ajuste em Configurações").to_string()
                 } else {
-                    format!("Falha ao iniciar ffmpeg: {e}")
+                    crate::i18n::trf("Falha ao iniciar ffmpeg: {}", &[&e])
                 };
                 set_status(sh, AudioStatus::Error(msg), ctx);
                 return;

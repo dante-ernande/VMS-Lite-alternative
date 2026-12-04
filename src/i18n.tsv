@@ -1,0 +1,336 @@
+# Traduções da interface: português (chave, igual ao código) <TAB> inglês <TAB> espanhol.
+# Texto ausente aqui aparece em português. Cada {} recebe um valor, na mesma ordem.
+Movimento	Motion	Movimiento
+Conexão	Connection	Conexión
+Gravação	Recording	Grabación
+Foto	Snapshot	Foto
+Sistema	System	Sistema
+1 tela	1 view	1 pantalla
+2 telas lado a lado	2 side by side	2 lado a lado
+2 telas empilhadas (ideal p/ câmera dupla ou panorâmica)	2 stacked (great for dual-lens or panoramic cameras)	2 apiladas (ideal para cámara doble o panorámica)
+1 larga + 2 (câmera dupla em destaque)	1 wide + 2 (dual-lens camera highlighted)	1 ancha + 2 (cámara doble destacada)
+1 larga + 4 (câmera dupla em destaque)	1 wide + 4 (dual-lens camera highlighted)	1 ancha + 4 (cámara doble destacada)
+4 telas	4 views	4 pantallas
+1 grande + 5	1 large + 5	1 grande + 5
+1 grande + 7	1 large + 7	1 grande + 7
+9 telas	9 views	9 pantallas
+16 telas	16 views	16 pantallas
+Abrir o VMS Lite	Open VMS Lite	Abrir VMS Lite
+Sair	Quit	Salir
+Visualização {}	View {}	Vista {}
+Conexão perdida: {}	Connection lost: {}	Conexión perdida: {}
+Falha ao conectar: {}	Failed to connect: {}	Error al conectar: {}
+Movimento detectado	Motion detected	Movimiento detectado
+Gravação disponível só em câmeras reais	Recording is only available for real cameras	La grabación solo está disponible en cámaras reales
+Gravação encerrada ({} min {} s)	Recording finished ({} min {} s)	Grabación finalizada ({} min {} s)
+Gravação interrompida — tentando de novo	Recording interrupted — retrying	Grabación interrumpida — reintentando
+Gravação iniciada	Recording started	Grabación iniciada
+Gravação por movimento iniciada	Motion recording started	Grabación por movimiento iniciada
+Não foi possível gravar: {}	Could not record: {}	No se pudo grabar: {}
+Abra a câmera no mosaico para tirar uma foto	Open the camera in the grid to take a snapshot	Abre la cámara en el mosaico para tomar una foto
+Ainda sem imagem para salvar	No image to save yet	Aún no hay imagen para guardar
+Janela fechada: o VMS Lite continua na bandeja (clique no ícone para abrir; Sair no menu dele)	Window closed: VMS Lite keeps running in the tray (click the icon to open; Quit is in its menu)	Ventana cerrada: VMS Lite sigue en la bandeja (haz clic en el icono para abrir; Salir está en su menú)
+A câmera de demonstração não tem som	The demo camera has no sound	La cámara de demostración no tiene sonido
+Nenhuma gravação neste horário	No recording at this time	No hay grabación en este horario
+Busca na rede: {} câmera(s) ONVIF encontrada(s)	Network search: {} ONVIF camera(s) found	Búsqueda en la red: {} cámara(s) ONVIF encontrada(s)
+Foto salva: {}	Snapshot saved: {}	Foto guardada: {}
+Foto salva ({})	Snapshot saved ({})	Foto guardada ({})
+Erro ao salvar foto: {}	Error saving snapshot: {}	Error al guardar la foto: {}
+Dispositivo removido: {}	Device removed: {}	Dispositivo eliminado: {}
+ffmpeg não encontrado — ajuste em Configurações	ffmpeg not found — set it in Settings	ffmpeg no encontrado — configúralo en Ajustes
+Falha ao iniciar ffmpeg: {}	Failed to start ffmpeg: {}	Error al iniciar ffmpeg: {}
+{} · Canal {}	{} · Channel {}	{} · Canal {}
+Câmera removida	Camera removed	Cámara eliminada
+Ao vivo	Live	En vivo
+Reprodução	Playback	Reproducción
+Dispositivos	Devices	Dispositivos
+Eventos	Events	Eventos
+Configurações	Settings	Ajustes
+● {} gravando	● {} recording	● {} grabando
+{} ao vivo · {} qps · CPU {}%	{} live · {} fps · CPU {}%	{} en vivo · {} fps · CPU {}%
+Desempenho: CPU e memória por câmera	Performance: CPU and memory per camera	Rendimiento: CPU y memoria por cámara
+Atalhos e dicas (F1)	Shortcuts and tips (F1)	Atajos y consejos (F1)
+Câmeras	Cameras	Cámaras
+Ocultar lista de câmeras (F2)	Hide camera list (F2)	Ocultar lista de cámaras (F2)
++  Adicionar	+  Add	+  Añadir
+Adicionar câmera ou gravador	Add camera or recorder	Añadir cámara o grabador
+🔍  Buscar câmera…	🔍  Search camera…	🔍  Buscar cámara…
+Sem grupo	No group	Sin grupo
+▦  Abrir todos no mosaico	▦  Open all in the grid	▦  Abrir todas en el mosaico
+✏  Editar	✏  Edit	✏  Editar
+🗑  Remover	🗑  Remove	🗑  Eliminar
+Canal {}	Channel {}	Canal {}
+Vídeo principal	Main video	Vídeo principal
+Nenhuma câmera ainda	No cameras yet	Aún no hay cámaras
+Adicionar a primeira	Add the first one	Añadir la primera
+Arraste para o mosaico ou dê dois cliques	Drag to the grid or double-click	Arrastra al mosaico o haz doble clic
+▶  Exibir na posição selecionada	▶  Show in the selected position	▶  Mostrar en la posición seleccionada
+📷  Tirar foto	📷  Take snapshot	📷  Tomar foto
+⏹  Parar gravação	⏹  Stop recording	⏹  Detener grabación
+⏺  Gravar	⏺  Record	⏺  Grabar
+🎞  Ver gravações	🎞  View recordings	🎞  Ver grabaciones
+☰  Câmeras	☰  Cameras	☰  Cámaras
+Mostrar lista de câmeras (F2)	Show camera list (F2)	Mostrar lista de cámaras (F2)
+Ctrl+{} · clique direito para renomear	Ctrl+{} · right-click to rename	Ctrl+{} · clic derecho para renombrar
+Clique direito para renomear	Right-click to rename	Clic derecho para renombrar
+Nome	Name	Nombre
+🗗  Fechar a janela separada	🗗  Close the separate window	🗗  Cerrar la ventana separada
+🗗  Abrir em nova janela	🗗  Open in new window	🗗  Abrir en una ventana nueva
+Para usar em outro monitor	To use on another monitor	Para usar en otro monitor
+🗑  Remover visualização	🗑  Remove view	🗑  Eliminar vista
+Nova visualização	New view	Nueva vista
+⟳  Ronda	⟳  Tour	⟳  Ronda
+Alterna as câmeras a cada {} s	Cycles the cameras every {} s	Alterna las cámaras cada {} s
+✖  Limpar	✖  Clear	✖  Limpiar
+Fechar todas as telas	Close all views	Cerrar todas las pantallas
+Tela cheia · F11 (Esc para sair)	Full screen · F11 (Esc to exit)	Pantalla completa · F11 (Esc para salir)
+⏹  Parar	⏹  Stop	⏹  Detener
+📷  Foto	📷  Snapshot	📷  Foto
+🔊  Som	🔊  Sound	🔊  Sonido
+🔇  Som	🔇  Sound	🔇  Sonido
+Ouvir o som do ambiente desta câmera · M	Listen to this camera's ambient sound · M	Escuchar el sonido ambiente de esta cámara · M
+Conectando…	Connecting…	Conectando…
+nova tentativa automática	retrying automatically	reintento automático
+principal	main	principal
+leve	light	ligero
+Som ligado · clique para silenciar (M)	Sound on · click to mute (M)	Sonido activado · clic para silenciar (M)
+Conectando o som…	Connecting sound…	Conectando el sonido…
+Esta câmera não está enviando som	This camera is not sending sound	Esta cámara no está enviando sonido
+Ouvir o som do ambiente (M)	Listen to ambient sound (M)	Escuchar el sonido ambiente (M)
+Arraste uma câmera para cá	Drag a camera here	Arrastra una cámara aquí
+▦  Voltar ao mosaico	▦  Back to the grid	▦  Volver al mosaico
+⛶  Ampliar	⛶  Maximize	⛶  Ampliar
+Zoom digital  (roda do mouse · arraste · clique do meio redefine)	Digital zoom  (mouse wheel · drag · middle-click resets)	Zoom digital  (rueda del ratón · arrastrar · clic central restablece)
+Redefinir	Reset	Restablecer
+⚙  Ajustes da câmera	⚙  Camera settings	⚙  Ajustes de la cámara
+◐  Qualidade nesta tela	◐  Quality in this view	◐  Calidad en esta pantalla
+Só nesta posição do mosaico, até fechar o app	Only in this grid position, until the app closes	Solo en esta posición del mosaico, hasta cerrar la app
+Padrão da câmera	Camera default	Predeterminado de la cámara
+Alta (fluxo principal)	High (main stream)	Alta (flujo principal)
+Leve (fluxo secundário)	Light (substream)	Ligera (flujo secundario)
+✖  Fechar esta tela	✖  Close this view	✖  Cerrar esta pantalla
+Posição vazia	Empty position	Posición vacía
+Arraste uma câmera da lista	Drag a camera from the list	Arrastra una cámara de la lista
+Imagem	Image	Imagen
+⟲ Girar	⟲ Rotate	⟲ Girar
+90° anti-horário	90° counter-clockwise	90° antihorario
+⟳ Girar	⟳ Rotate	⟳ Girar
+90° horário	90° clockwise	90° horario
+Espelhar (inverter esquerda/direita)	Mirror (flip left/right)	Espejar (invertir izquierda/derecha)
+Qualidade padrão	Default quality	Calidad predeterminada
+Automática	Automatic	Automática
+Sempre alta (principal)	Always high (main)	Siempre alta (principal)
+Sempre leve (secundário)	Always light (substream)	Siempre ligera (secundario)
+Som do ambiente	Ambient sound	Sonido ambiente
+🔊  Som ligado	🔊  Sound on	🔊  Sonido activado
+🔇  Ouvir	🔇  Listen	🔇  Escuchar
+Atalho: M	Shortcut: M	Atajo: M
+tocando	playing	reproduciendo
+conectando…	connecting…	conectando…
+sem áudio	no audio	sin audio
+falhou	failed	falló
+A câmera não enviou som. Verifique se o microfone/áudio está ativado no app da câmera (iCSee: Configurações → Áudio).	The camera sent no sound. Check that the microphone/audio is enabled in the camera's app (iCSee: Settings → Audio).	La cámara no envió sonido. Verifica que el micrófono/audio esté activado en la app de la cámara (iCSee: Ajustes → Audio).
+Câmera selecionada	Selected camera	Cámara seleccionada
+Encerrado	Ended	Finalizado
+Decodificação: {}% da CPU	Decoding: {}% of CPU	Decodificación: {}% de la CPU
+Movimento na cena	Motion in the scene	Movimiento en la escena
+📷 Foto	📷 Snapshot	📷 Foto
+⏹ Parar	⏹ Stop	⏹ Detener
+⏺ Gravar	⏺ Record	⏺ Grabar
+Clique em uma tela do mosaico	Click a view in the grid	Haz clic en una pantalla del mosaico
+Controle PTZ	PTZ control	Control PTZ
+Velocidade	Speed	Velocidad
+Posição	Preset	Posición
+Ir	Go	Ir
+Salvar	Save	Guardar
+Salva a posição atual da câmera	Saves the camera's current position	Guarda la posición actual de la cámara
+Últimos eventos	Latest events	Últimos eventos
+Ver todos	See all	Ver todos
+acesso negado (usuário/senha)	access denied (user/password)	acceso denegado (usuario/contraseña)
+esta câmera não informa suporte a PTZ	this camera does not report PTZ support	esta cámara no informa soporte PTZ
+nenhum perfil de mídia encontrado	no media profile found	no se encontró ningún perfil de medios
+PTZ indisponível em {}: {}	PTZ unavailable on {}: {}	PTZ no disponible en {}: {}
+Posição {} salva em {}	Preset {} saved on {}	Posición {} guardada en {}
+Gravações	Recordings	Grabaciones
+Câmera	Camera	Cámara
+Data	Date	Fecha
+Hoje	Today	Hoy
+Arquivos ({})	Files ({})	Archivos ({})
+Nenhuma gravação nesta data.	No recordings on this date.	No hay grabaciones en esta fecha.
+Use ⏺ Gravar no Ao vivo ou ative a gravação por movimento em Configurações.	Use ⏺ Record in Live or turn on motion recording in Settings.	Usa ⏺ Grabar en En vivo o activa la grabación por movimiento en Ajustes.
+📁  Abrir pasta das gravações	📁  Open recordings folder	📁  Abrir carpeta de grabaciones
+⏸  Pausar	⏸  Pause	⏸  Pausar
+▶  Reproduzir	▶  Play	▶  Reproducir
+Som da gravação	Recording sound	Sonido de la grabación
+O som toca só na velocidade 1×	Sound only plays at 1× speed	El sonido solo se reproduce a velocidad 1×
+🔊 Som	🔊 Sound	🔊 Sonido
+🔇 Som	🔇 Sound	🔇 Sonido
+Reproduza um trecho para tirar a foto	Play a clip to take the snapshot	Reproduce un fragmento para tomar la foto
+Sem gravações para esta câmera e data	No recordings for this camera and date	Sin grabaciones para esta cámara y fecha
+Escolha um arquivo ou clique na linha do tempo	Pick a file or click the timeline	Elige un archivo o haz clic en la línea de tiempo
+{} cadastrados	{} registered	{} registrados
+Procurando…	Searching…	Buscando…
+🔍  Procurar na rede	🔍  Search the network	🔍  Buscar en la red
+Encontradas na rede: {}	Found on the network: {}	Encontradas en la red: {}
+Nenhuma câmera ONVIF respondeu. Verifique se estão na mesma rede e com ONVIF ativo.	No ONVIF camera answered. Check that they are on the same network with ONVIF enabled.	Ninguna cámara ONVIF respondió. Verifica que estén en la misma red y con ONVIF activo.
+porta {}	port {}	puerto {}
+já cadastrada	already added	ya registrada
+Adicionar	Add	Añadir
+Remover "{}"? As gravações já feitas continuam na pasta.	Remove "{}"? Existing recordings stay in the folder.	¿Eliminar "{}"? Las grabaciones existentes permanecen en la carpeta.
+Cancelar	Cancel	Cancelar
+Remover	Remove	Eliminar
+Vídeo de demonstração (sem rede)	Demo video (no network)	Vídeo de demostración (sin red)
+{}:{} · {} canal(is) · grupo {}	{}:{} · {} channel(s) · group {}	{}:{} · {} canal(es) · grupo {}
+▦  Abrir no mosaico	▦  Open in the grid	▦  Abrir en el mosaico
+● {} ao vivo	● {} live	● {} en vivo
+● conectando	● connecting	● conectando
+○ fora do mosaico	○ not in the grid	○ fuera del mosaico
+Como conectar câmeras iCSee / XMEye	How to connect iCSee / XMEye cameras	Cómo conectar cámaras iCSee / XMEye
+1. A câmera e o computador precisam estar na mesma rede (Wi-Fi ou cabo).	1. The camera and the computer must be on the same network (Wi-Fi or cable).	1. La cámara y el ordenador deben estar en la misma red (Wi-Fi o cable).
+2. Descubra o IP da câmera no app do celular ou com "Procurar na rede".	2. Find the camera's IP in the phone app or with "Search the network".	2. Averigua la IP de la cámara en la app del móvil o con "Buscar en la red".
+3. Use o usuário (normalmente admin) e a senha da câmera; porta RTSP 554, ONVIF 8899.	3. Use the camera's user (usually admin) and password; RTSP port 554, ONVIF 8899.	3. Usa el usuario (normalmente admin) y la contraseña de la cámara; puerto RTSP 554, ONVIF 8899.
+4. Em "Marca / modelo de endereço" escolha iCSee / XMEye e clique em Testar conexão.	4. In "Brand / address template" pick iCSee / XMEye and click Test connection.	4. En "Marca / plantilla de dirección" elige iCSee / XMEye y haz clic en Probar conexión.
+Gravadores (NVR/DVR): informe o número de canais — cada canal vira uma câmera na lista.	Recorders (NVR/DVR): enter the number of channels — each channel becomes a camera in the list.	Grabadores (NVR/DVR): indica el número de canales — cada canal se convierte en una cámara de la lista.
+Nenhum dispositivo	No devices	Ningún dispositivo
+Adicione uma câmera IP ou gravador (NVR/DVR) pelo endereço IP, ou procure na rede.	Add an IP camera or recorder (NVR/DVR) by IP address, or search the network.	Añade una cámara IP o grabador (NVR/DVR) por dirección IP, o busca en la red.
+Novo dispositivo	New device	Nuevo dispositivo
+Editar dispositivo	Edit device	Editar dispositivo
+ex.: Casa, Loja	e.g. Home, Shop	p. ej.: Casa, Tienda
+Câmera / gravador IP	IP camera / recorder	Cámara / grabador IP
+Demonstração	Demo	Demostración
+Personalizado	Custom	Personalizado
+Marcadores: {user} {pass} {ch} {stream} (0 principal, 1 secundário)	Placeholders: {user} {pass} {ch} {stream} (0 main, 1 substream)	Marcadores: {user} {pass} {ch} {stream} (0 principal, 1 secundario)
+Ajustes por canal ({})	Per-channel settings ({})	Ajustes por canal ({})
+Girar	Rotate	Girar
+Esp.	Mirror	Esp.
+Qualidade	Quality	Calidad
+Clique para girar 90°	Click to rotate 90°	Haz clic para girar 90°
+Auto	Auto	Auto
+Alta	High	Alta
+Leve	Light	Ligera
+Testando…	Testing…	Probando…
+🔌  Testar conexão	🔌  Test connection	🔌  Probar conexión
+✔ Conectou: {}	✔ Connected: {}	✔ Conectado: {}
+Dispositivo adicionado: {}	Device added: {}	Dispositivo añadido: {}
+Dispositivo salvo	Device saved	Dispositivo guardado
+{} registrados	{} logged	{} registrados
+🗑  Limpar lista	🗑  Clear list	🗑  Limpiar lista
+📁  Abrir registro	📁  Open log	📁  Abrir registro
+Todos	All	Todos
+Nada por aqui ainda	Nothing here yet	Nada por aquí todavía
+ver gravação ▸	view recording ▸	ver grabación ▸
+Aparência	Appearance	Apariencia
+🌙  Escuro	🌙  Dark	🌙  Oscuro
+☀  Claro	☀  Light	☀  Claro
+Idioma	Language	Idioma
+Cor de destaque	Accent color	Color de acento
+Imagem e desempenho	Image and performance	Imagen y rendimiento
+Sempre abrir as câmeras na melhor resolução (fluxo principal)	Always open cameras at the best resolution (main stream)	Abrir siempre las cámaras en la mejor resolución (flujo principal)
+Mosaico usa o fluxo leve; tela única usa alta qualidade	The grid uses the substream; a single view uses high quality	El mosaico usa el flujo ligero; una sola pantalla usa alta calidad
+Resolução do fluxo principal	Main stream resolution	Resolución del flujo principal
+Nativa	Native	Nativa
+Nativa = a imagem exatamente como a câmera envia (ideal para zoom digital). Com muitas câmeras abertas, um limite alivia o processador.	Native = the image exactly as the camera sends it (ideal for digital zoom). With many cameras open, a limit eases the CPU.	Nativa = la imagen tal como la envía la cámara (ideal para zoom digital). Con muchas cámaras abiertas, un límite alivia el procesador.
+Usar a placa de vídeo para decodificar (recomendado)	Use the graphics card for decoding (recommended)	Usar la tarjeta gráfica para decodificar (recomendado)
+Preencher as telas do mosaico (corta um pouco as bordas)	Fill the grid views (crops the edges a little)	Rellenar las pantallas del mosaico (recorta un poco los bordes)
+Limite de quadros no mosaico	Frame limit in the grid	Límite de fotogramas en el mosaico
+Vale para o fluxo leve. 0 = sem limite. Valores menores economizam processador.	Applies to the substream. 0 = no limit. Lower values save CPU.	Se aplica al flujo ligero. 0 = sin límite. Valores menores ahorran procesador.
+Som	Sound	Sonido
+Ligar o som automaticamente ao ampliar uma câmera	Turn sound on automatically when maximizing a camera	Activar el sonido automáticamente al ampliar una cámara
+Tocar o som das gravações (velocidade 1×)	Play sound of recordings (1× speed)	Reproducir el sonido de las grabaciones (velocidad 1×)
+Só uma câmera toca por vez. No Ao vivo use o ícone 🔊 da tela, o botão Som ou a tecla M.	Only one camera plays at a time. In Live use the 🔊 icon on the view, the Sound button or the M key.	Solo suena una cámara a la vez. En En vivo usa el icono 🔊 de la pantalla, el botón Sonido o la tecla M.
+Detecção de movimento	Motion detection	Detección de movimiento
+Detectar movimento nas câmeras abertas	Detect motion on open cameras	Detectar movimiento en las cámaras abiertas
+Sensibilidade	Sensitivity	Sensibilidad
+Gravar automaticamente ao detectar movimento	Record automatically when motion is detected	Grabar automáticamente al detectar movimiento
+Gravar por	Record for	Grabar durante
+após o último movimento	after the last motion	después del último movimiento
+Gravações e fotos	Recordings and snapshots	Grabaciones y fotos
+Pasta das gravações	Recordings folder	Carpeta de grabaciones
+Abrir	Open	Abrir
+Pasta das fotos	Snapshots folder	Carpeta de fotos
+Dividir arquivos a cada	Split files every	Dividir archivos cada
+A gravação copia o vídeo da câmera sem recomprimir — quase não usa processador.	Recording copies the camera's video without re-encoding — it barely uses the CPU.	La grabación copia el vídeo de la cámara sin recomprimir — casi no usa procesador.
+Ronda automática	Automatic tour	Ronda automática
+Trocar câmeras a cada	Switch cameras every	Cambiar de cámara cada
+Programa de vídeo (ffmpeg)	Video program (ffmpeg)	Programa de vídeo (ffmpeg)
+Verificar	Check	Verificar
+Ao fechar a janela, continuar na bandeja (segue gravando)	When closing the window, keep running in the tray (keeps recording)	Al cerrar la ventana, seguir en la bandeja (sigue grabando)
+Iniciar com o Windows (minimizado na bandeja)	Start with Windows (minimized to the tray)	Iniciar con Windows (minimizado en la bandeja)
+Não foi possível alterar o início automático: {}	Could not change automatic startup: {}	No se pudo cambiar el inicio automático: {}
+Configuração salva em {}	Settings saved in {}	Configuración guardada en {}
+VMS Lite {} · local, sem nuvem	VMS Lite {} · local, no cloud	VMS Lite {} · local, sin nube
+Grupo	Group	Grupo
+Tipo	Type	Tipo
+Endereço IP ou nome	IP address or name	Dirección IP o nombre
+Porta RTSP	RTSP port	Puerto RTSP
+Porta ONVIF	ONVIF port	Puerto ONVIF
+Canais	Channels	Canales
+Usuário	User	Usuario
+Senha	Password	Contraseña
+Marca / modelo de endereço	Brand / address template	Marca / plantilla de dirección
+Desempenho	Performance	Rendimiento
+da CPU no total (100% = todos os núcleos)	of total CPU (100% = all cores)	de la CPU total (100% = todos los núcleos)
+Interface {}% · {} MB de memória · {} núcleos	Interface {}% · {} MB of memory · {} cores	Interfaz {}% · {} MB de memoria · {} núcleos
+● Vídeo convertido na GPU (YUV → RGB em shader)	● Video converted on the GPU (YUV → RGB in a shader)	● Vídeo convertido en la GPU (YUV → RGB en shader)
+● Modo de compatibilidade: conversão de cor na CPU	● Compatibility mode: color conversion on the CPU	● Modo de compatibilidad: conversión de color en la CPU
+Fluxo	Stream	Flujo
+Resolução	Resolution	Resolución
+qps	fps	fps
+Memória	Memory	Memoria
+som	sound	sonido
+gravação	recording	grabación
+cópia direta	direct copy	copia directa
+Nenhum fluxo aberto.	No stream open.	Ningún flujo abierto.
+Atalhos e dicas	Shortcuts and tips	Atajos y consejos
+Teclado	Keyboard	Teclado
+Esta ajuda	This help	Esta ayuda
+Mostrar / ocultar a lista de câmeras	Show / hide the camera list	Mostrar / ocultar la lista de cámaras
+Tela cheia · sair	Full screen · exit	Pantalla completa · salir
+Trocar de visualização	Switch view	Cambiar de vista
+Ligar / desligar o som da câmera selecionada	Turn the selected camera's sound on / off	Activar / desactivar el sonido de la cámara seleccionada
+Zoom digital na tela selecionada / redefinir	Digital zoom on the selected view / reset	Zoom digital en la pantalla seleccionada / restablecer
+Mouse	Mouse	Ratón
+Duplo clique	Double-click	Doble clic
+Ampliar a tela / voltar ao mosaico	Maximize the view / back to the grid	Ampliar la pantalla / volver al mosaico
+Roda	Wheel	Rueda
+Zoom digital no ponto do cursor	Digital zoom at the cursor	Zoom digital en el punto del cursor
+Arrastar (com zoom)	Drag (while zoomed)	Arrastrar (con zoom)
+Mover a imagem ampliada	Pan the zoomed image	Mover la imagen ampliada
+Clique do meio	Middle-click	Clic central
+Redefinir o zoom	Reset the zoom	Restablecer el zoom
+Arrastar tela → tela	Drag view → view	Arrastrar pantalla → pantalla
+Trocar as câmeras de lugar	Swap the cameras	Intercambiar las cámaras
+Arrastar câmera da lista	Drag camera from the list	Arrastrar cámara de la lista
+Colocar no mosaico (ou reordenar dispositivos)	Place it in the grid (or reorder devices)	Colocarla en el mosaico (o reordenar dispositivos)
+Clique direito	Right-click	Clic derecho
+Foto, gravar, girar, espelhar, renomear, qualidade…	Snapshot, record, rotate, mirror, rename, quality…	Foto, grabar, girar, espejar, renombrar, calidad…
+Janelas	Windows	Ventanas
+Clique direito na aba da visualização	Right-click the view tab	Clic derecho en la pestaña de la vista
+Abrir em outra janela (outro monitor)	Open in another window (another monitor)	Abrir en otra ventana (otro monitor)
+Clique no indicador "ao vivo · qps"	Click the "live · fps" indicator	Haz clic en el indicador "en vivo · fps"
+Painel de desempenho	Performance panel	Panel de rendimiento
+Sair da tela cheia	Exit full screen	Salir de pantalla completa
+⛶  Tela cheia (F11)	⛶  Full screen (F11)	⛶  Pantalla completa (F11)
+✖  Fechar esta janela	✖  Close this window	✖  Cerrar esta ventana
+Usuário ou senha incorretos	Wrong user or password	Usuario o contraseña incorrectos
+Sem resposta da câmera (tempo esgotado)	No response from the camera (timed out)	Sin respuesta de la cámara (tiempo agotado)
+Conexão recusada — verifique IP e porta	Connection refused — check IP and port	Conexión rechazada — verifica IP y puerto
+Endereço de vídeo não encontrado	Video address not found	Dirección de vídeo no encontrada
+Conexão perdida	Connection lost	Conexión perdida
+Nativa da câmera (melhor)	Camera native (best)	Nativa de la cámara (mejor)
+Até 4K (2160p)	Up to 4K (2160p)	Hasta 4K (2160p)
+Até 2K (1440p)	Up to 2K (1440p)	Hasta 2K (1440p)
+Até Full HD (1080p)	Up to Full HD (1080p)	Hasta Full HD (1080p)
+Até HD (720p)	Up to HD (720p)	Hasta HD (720p)
+Azul	Blue	Azul
+Verde-água	Teal	Verde agua
+Violeta	Violet	Violeta
+Laranja	Orange	Naranja
+Volume	Volume	Volumen
+Nova câmera	New camera	Nueva cámara
+Casa	Home	Casa
+Exemplo	Example	Ejemplo
+Conectada	Connected	Conectada
+Reconectada	Reconnected	Reconectada
+VMS Lite iniciado	VMS Lite started	VMS Lite iniciado
+Resolução adaptativa: com 6 telas ou mais, cada tela recebe só a resolução que cabe nela	Adaptive resolution: with 6 or more views, each one gets only the resolution that fits it	Resolución adaptativa: con 6 pantallas o más, cada una recibe solo la resolución que le cabe
