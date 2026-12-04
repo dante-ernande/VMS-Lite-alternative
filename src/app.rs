@@ -225,6 +225,11 @@ pub struct App {
     pub show_help: bool,
     /// Tela ampliada em cada janela separada (índice da visualização → tela).
     pub popout_max: HashMap<usize, Option<usize>>,
+    /// Ícone na bandeja (não existe no modo --screenshot).
+    pub tray: Option<crate::tray::Tray>,
+    /// Iniciado com --minimized (início com o Windows): vai para a bandeja.
+    pub start_in_tray: bool,
+    pub tray_hint_shown: bool,
 }
 
 #[derive(Default)]
@@ -311,7 +316,7 @@ fn i420_len_ok(buf: &[u8], w: usize, h: usize) -> bool {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, shot: Option<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, shot: Option<PathBuf>, minimized: bool) -> Self {
         crate::theme::install_fonts(&cc.egui_ctx);
         let cfg = if shot.is_some() { Config::default() } else { Config::load() };
         let pal = Pal::new(cfg.dark, cfg.accent);
@@ -395,6 +400,9 @@ impl App {
             show_perf: false,
             show_help: false,
             popout_max: HashMap::new(),
+            tray: None,
+            start_in_tray: false,
+            tray_hint_shown: false,
             cfg,
         };
         app.cfg.normalize();
@@ -418,6 +426,12 @@ impl App {
                 "settings" => Tab::Settings,
                 _ => Tab::Live,
             };
+        }
+        if app.shot.is_none() {
+            app.tray = Some(crate::tray::Tray::new(&cc.egui_ctx, ("Abrir o VMS Lite", "Sair")));
+            app.start_in_tray = minimized;
+            // a configuração segue o que está de fato no registro do Windows
+            app.cfg.autostart = crate::tray::autostart_enabled();
         }
         app.log(EvKind::System, None, "VMS Lite iniciado");
         app.unseen_events = 0;
@@ -951,6 +965,34 @@ impl App {
         let _ = self.ptz_tx.send(PtzJob { device: d, ch: c.ch, cmd });
     }
 
+    // ------------------------------------------------------------ bandeja
+
+    fn tray_tick(&mut self, ctx: &egui::Context) {
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let hidden = self.tray.as_ref().map(|t| t.is_hidden()).unwrap_or(false);
+        // sem nada visível, os quadros não pedem redesenho (economiza GPU/CPU);
+        // a lógica (movimento, gravação, eventos) segue em ritmo de 0,5 s
+        let visible = !(minimized || hidden) || !self.cfg.popouts.is_empty();
+        crate::video::REPAINT.store(visible, std::sync::atomic::Ordering::Relaxed);
+        if !visible {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+        let Some(tray) = &self.tray else { return };
+        if self.start_in_tray && self.frame > 5 {
+            self.start_in_tray = false;
+            tray.hide();
+        }
+        let quitting = tray.quit.load(std::sync::atomic::Ordering::Relaxed);
+        if ctx.input(|i| i.viewport().close_requested()) && self.cfg.tray && !quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            tray.hide();
+            if !self.tray_hint_shown {
+                self.tray_hint_shown = true;
+                self.log(EvKind::System, None, "Janela fechada: o VMS Lite continua na bandeja (clique no ícone para abrir; Sair no menu dele)");
+            }
+        }
+    }
+
     // ------------------------------------------------------------ desempenho
 
     fn sample_perf(&mut self) {
@@ -1400,6 +1442,7 @@ impl eframe::App for App {
         }
 
         // atalhos
+        self.tray_tick(ctx);
         let (f11, esc, f1) = ctx.input(|i| (i.key_pressed(egui::Key::F11), i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::F1)));
         if f1 {
             self.show_help = !self.show_help;

@@ -898,6 +898,16 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                             None => {}
                         }
                         ui.add_space(6.0);
+                        ui.add_space(4.0);
+                        ui.checkbox(&mut app.cfg.tray, "Ao fechar a janela, continuar na bandeja (segue gravando)");
+                        let mut auto = app.cfg.autostart;
+                        if ui.checkbox(&mut auto, "Iniciar com o Windows (minimizado na bandeja)").changed() {
+                            match crate::tray::set_autostart(auto) {
+                                Ok(()) => app.cfg.autostart = auto,
+                                Err(e) => app.toast(format!("Não foi possível alterar o início automático: {e}")),
+                            }
+                        }
+                        ui.add_space(6.0);
                         ui.label(RichText::new(format!("Configuração salva em {}", crate::config::Config::path().display())).size(12.0).color(p.dim));
                         ui.label(RichText::new(format!("VMS Lite {} · local, sem nuvem", env!("CARGO_PKG_VERSION"))).size(12.0).color(p.dim));
                     });

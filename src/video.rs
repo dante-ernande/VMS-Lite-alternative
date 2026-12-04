@@ -90,6 +90,16 @@ impl Drop for Handle {
     }
 }
 
+/// Falso quando nenhuma janela mostra vídeo (app minimizado/na bandeja):
+/// os quadros continuam sendo lidos (movimento!), mas sem redesenhar a tela.
+pub static REPAINT: AtomicBool = AtomicBool::new(true);
+
+fn repaint(ctx: &egui::Context) {
+    if REPAINT.load(Ordering::Relaxed) {
+        ctx.request_repaint();
+    }
+}
+
 pub fn hidden(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
     {
@@ -541,7 +551,7 @@ fn read_frames(sh: &Shared, w: usize, h: usize, out: impl Read, ctx: &egui::Cont
         }
         seq += 1;
         publish(sh, &mut buf, &mut motion, &mut fpsc, seq, w, h);
-        ctx.request_repaint();
+        repaint(ctx);
     }
 }
 
@@ -740,7 +750,7 @@ fn demo_loop(sh: &Arc<Shared>, spec: &Spec, ch: u8, ctx: &egui::Context) {
         rgb_to_i420(&rgb, w, h, &mut buf);
         seq += 1;
         publish(sh, &mut buf, &mut motion, &mut fpsc, seq, w, h);
-        ctx.request_repaint();
+        repaint(ctx);
         next += dt;
         let now = Instant::now();
         if next > now {

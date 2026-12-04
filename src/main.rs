@@ -10,6 +10,7 @@ mod pages;
 mod panels;
 mod perf;
 mod theme;
+mod tray;
 mod live;
 mod video;
 
@@ -18,22 +19,27 @@ use std::path::PathBuf;
 fn main() -> eframe::Result<()> {
     let mut args = std::env::args().skip(1);
     let mut screenshot: Option<PathBuf> = None;
+    let mut minimized = false;
     while let Some(a) = args.next() {
         if a == "--screenshot" {
             screenshot = args.next().map(PathBuf::from);
+        } else if a == "--minimized" {
+            minimized = true;
         }
     }
+    let icon = egui::IconData { rgba: theme::app_icon_rgba(64), width: 64, height: 64 };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("VMS Lite")
             .with_inner_size([1440.0, 860.0])
-            .with_min_inner_size([980.0, 600.0]),
+            .with_min_inner_size([980.0, 600.0])
+            .with_icon(std::sync::Arc::new(icon)),
         vsync: true,
         ..Default::default()
     };
     eframe::run_native(
         "VMS Lite",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot)))),
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot, minimized)))),
     )
 }
