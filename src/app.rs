@@ -223,6 +223,8 @@ pub struct App {
     /// Janelas auxiliares.
     pub show_perf: bool,
     pub show_help: bool,
+    /// Tela ampliada em cada janela separada (índice da visualização → tela).
+    pub popout_max: HashMap<usize, Option<usize>>,
 }
 
 #[derive(Default)]
@@ -392,6 +394,7 @@ impl App {
             perf: Perf::default(),
             show_perf: false,
             show_help: false,
+            popout_max: HashMap::new(),
             cfg,
         };
         app.cfg.normalize();
@@ -505,6 +508,14 @@ impl App {
         if self.cfg.active_view > k {
             self.cfg.active_view -= 1;
         }
+        // janelas separadas apontam por índice
+        self.cfg.popouts.retain(|x| *x != k);
+        for x in self.cfg.popouts.iter_mut() {
+            if *x > k {
+                *x -= 1;
+            }
+        }
+        self.popout_max.clear();
         self.mark_dirty();
     }
 
@@ -550,6 +561,24 @@ impl App {
         }
     }
 
+    /// Layout e câmeras de uma visualização (a ativa vive em `cfg.tiles`).
+    pub fn view_tiles(&self, k: usize) -> (usize, Vec<Option<ChannelRef>>) {
+        if k == self.cfg.active_view {
+            (self.cfg.layout, self.cfg.tiles.clone())
+        } else {
+            self.cfg.views.get(k).map(|v| (v.layout, v.tiles.clone())).unwrap_or((4, vec![None; 16]))
+        }
+    }
+
+    /// Fluxo principal? Para telas fora do mosaico principal (janelas separadas).
+    pub fn cam_main(&self, c: ChannelRef, tiles_shown: usize) -> bool {
+        match self.cfg.chan(c).quality {
+            1 => true,
+            2 => false,
+            _ => self.cfg.best_quality || !self.cfg.auto_substream || tiles_shown <= 2,
+        }
+    }
+
     pub fn visible_tiles(&self) -> Vec<usize> {
         match self.maximized {
             Some(m) => vec![m],
@@ -562,9 +591,14 @@ impl App {
     /// necessário para o tamanho da tela; ampliada, com zoom ou em layouts de
     /// até 4 telas usa a resolução nativa (ou o limite das Configurações).
     pub fn want_cap(&self, i: usize, tile_px_h: f32) -> u32 {
-        let base = self.cfg.max_height;
         let small_tiles = self.maximized.is_none() && self.tile_count() >= 6;
-        if !self.cfg.adaptive_res || !small_tiles || self.tile_zoom(i, self.tile_cam(i)).is_some() {
+        self.cap_for(small_tiles && self.tile_zoom(i, self.tile_cam(i)).is_none(), tile_px_h)
+    }
+
+    /// Ver `want_cap`: `small` = tela pequena num layout de 6+ telas, sem zoom.
+    pub fn cap_for(&self, small: bool, tile_px_h: f32) -> u32 {
+        let base = self.cfg.max_height;
+        if !self.cfg.adaptive_res || !small {
             return base;
         }
         let need = tile_px_h * 1.25;
@@ -1391,6 +1425,7 @@ impl eframe::App for App {
             Tab::Events => crate::pages::events(self, ctx),
             Tab::Settings => crate::pages::settings(self, ctx),
         }
+        crate::panels::popout_windows(self, ctx);
         crate::panels::perf_window(self, ctx);
         crate::panels::help_window(self, ctx);
         crate::live::toast_overlay(self, ctx);

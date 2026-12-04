@@ -500,6 +500,16 @@ fn view_tabs(app: &mut App, ui: &mut Ui) {
                     app.mark_dirty();
                 }
                 ui.separator();
+                let open = app.cfg.popouts.contains(&k);
+                if ui.button(if open { "🗗  Fechar a janela separada" } else { "🗗  Abrir em nova janela" }).on_hover_text("Para usar em outro monitor").clicked() {
+                    if open {
+                        app.cfg.popouts.retain(|x| *x != k);
+                    } else {
+                        app.cfg.popouts.push(k);
+                    }
+                    app.mark_dirty();
+                    ui.close_menu();
+                }
                 if ui.add_enabled(n > 1, egui::Button::new("🗑  Remover visualização")).clicked() {
                     remove = Some(k);
                     ui.close_menu();
@@ -672,7 +682,7 @@ fn grid(app: &mut App, ui: &mut Ui) {
 }
 
 /// Retângulo onde a imagem é desenhada e a região (UV) visível sem zoom.
-fn image_geom(fill: bool, rect: Rect, res: [usize; 2]) -> (Rect, Rect) {
+pub fn image_geom(fill: bool, rect: Rect, res: [usize; 2]) -> (Rect, Rect) {
     let aspect = res[0] as f32 / res[1].max(1) as f32;
     let tile_ar = rect.width() / rect.height().max(1.0);
     let ratio = (tile_ar / aspect).max(aspect / tile_ar);
@@ -764,7 +774,7 @@ pub fn draw_frame(painter: &egui::Painter, rect: Rect, v: &crate::app::TileView,
     }
 }
 
-fn shadow_text(painter: &egui::Painter, pos: Pos2, anchor: Align2, text: &str, font: FontId, col: Color32) -> Rect {
+pub fn shadow_text(painter: &egui::Painter, pos: Pos2, anchor: Align2, text: &str, font: FontId, col: Color32) -> Rect {
     painter.text(pos + vec2(1.0, 1.0), anchor, text, font.clone(), Color32::from_black_alpha(160));
     painter.text(pos, anchor, text, font, col)
 }
