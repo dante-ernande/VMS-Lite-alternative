@@ -2,6 +2,7 @@
 //! VMS Lite — monitor de câmeras IP leve e rápido.
 
 mod app;
+mod audio;
 mod config;
 mod onvif;
 mod pages;

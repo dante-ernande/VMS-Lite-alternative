@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -47,8 +48,12 @@ pub enum Source {
 #[derive(Clone, Debug)]
 pub struct Spec {
     pub source: Source,
+    /// Tamanho do quadro na demonstração. Nas fontes ffmpeg o tamanho real
+    /// vem do próprio fluxo (resolução nativa, limitada por `max_h`).
     pub w: usize,
     pub h: usize,
+    /// Altura máxima decodificada (0 = resolução nativa da câmera).
+    pub max_h: u32,
     pub fps_limit: u32,
     pub ffmpeg: String,
     pub sens: f32,
@@ -106,17 +111,59 @@ pub fn start(spec: Spec, ctx: egui::Context) -> Handle {
     Handle { shared }
 }
 
-fn vf(spec: &Spec) -> String {
-    let mut f = String::new();
+fn vf(spec: &Spec) -> Option<String> {
+    let mut f: Vec<String> = Vec::new();
     if spec.fps_limit > 0 {
-        f.push_str(&format!("fps={},", spec.fps_limit));
+        f.push(format!("fps={}", spec.fps_limit));
     }
-    f.push_str(&format!(
-        "scale={w}:{h}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2",
-        w = spec.w,
-        h = spec.h
-    ));
-    f
+    if spec.max_h > 0 {
+        // reduz só se a câmera for maior que o limite; mantém a proporção
+        f.push(format!("scale=-2:'min(ih,{})':flags=bilinear", spec.max_h));
+    }
+    (!f.is_empty()).then(|| f.join(","))
+}
+
+/// Remove usuário/senha de mensagens (URLs RTSP e parâmetros `password=`).
+pub fn redact(s: &str) -> String {
+    let mut out = s.to_string();
+    // rtsp://user:pass@host → rtsp://***@host
+    while let Some(i) = out.find("://") {
+        let rest = &out[i + 3..];
+        let end = rest.find(|c: char| c == '/' || c.is_whitespace()).unwrap_or(rest.len());
+        match rest[..end].rfind('@') {
+            Some(at) if &rest[..at] != "***" => {
+                out = format!("{}://***{}", &out[..i], &rest[at..]);
+            }
+            _ => break,
+        }
+    }
+    for key in ["password=", "pass=", "pwd="] {
+        let mut from = 0;
+        // to_ascii_lowercase preserva os índices em bytes
+        while let Some(j) = out.to_ascii_lowercase()[from..].find(key) {
+            let a = from + j + key.len();
+            let b = out[a..].find(|c: char| c == '&' || c.is_whitespace()).map(|k| a + k).unwrap_or(out.len());
+            out.replace_range(a..b, "***");
+            from = a + 3;
+        }
+    }
+    out
+}
+
+/// Extrai "LxA" de uma linha de fluxo do ffmpeg ("Stream #0:0: Video: ..., 2560x1440 ...").
+fn parse_dims(line: &str) -> Option<(usize, usize)> {
+    let v = &line[line.find("Video:")? + 6..];
+    for part in v.split(',') {
+        let tok = part.split_whitespace().next().unwrap_or("");
+        if let Some((a, b)) = tok.split_once('x') {
+            if let (Ok(w), Ok(h)) = (a.parse::<usize>(), b.trim_end_matches(|c: char| !c.is_ascii_digit()).parse::<usize>()) {
+                if w >= 16 && h >= 16 && w <= 16384 && h <= 16384 {
+                    return Some((w, h));
+                }
+            }
+        }
+    }
+    None
 }
 
 fn sleep_unless_stopped(sh: &Shared, d: Duration) {
@@ -137,7 +184,9 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
         }
         set_status(sh, Status::Connecting, ctx);
         let mut cmd = Command::new(&spec.ffmpeg);
-        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
+        // "level+info": cada linha vem marcada com o nível, assim separamos
+        // erros de verdade das informações (de onde sai a resolução real)
+        cmd.args(["-hide_banner", "-nostats", "-loglevel", "level+info", "-nostdin"]);
         let is_file = matches!(spec.source, Source::File { .. });
         match &spec.source {
             Source::Rtsp { url, hwaccel } => {
@@ -157,7 +206,11 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
             }
             Source::Demo { .. } => return,
         }
-        cmd.args(["-an", "-sn", "-vf", &vf(spec), "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
+        cmd.args(["-an", "-sn", "-dn"]);
+        if let Some(f) = vf(spec) {
+            cmd.args(["-vf", &f]);
+        }
+        cmd.args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         hidden(&mut cmd);
         let mut child = match cmd.spawn() {
@@ -186,20 +239,51 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
             return;
         }
         let last_err = Arc::new(Mutex::new(String::new()));
+        let (dims_tx, dims_rx) = mpsc::channel::<(usize, usize)>();
         if let Some(se) = stderr {
             let le = last_err.clone();
             std::thread::spawn(move || {
+                let mut in_output = false;
+                let mut sent = false;
                 for line in BufReader::new(se).lines().map_while(Result::ok) {
-                    let l = line.trim().to_string();
-                    if !l.is_empty() {
-                        *le.lock().unwrap() = l;
+                    let l = line.trim();
+                    if l.is_empty() {
+                        continue;
+                    }
+                    if l.contains("[error]") || l.contains("[fatal]") {
+                        let msg = l.rsplit("] ").next().unwrap_or(l).trim().to_string();
+                        *le.lock().unwrap() = msg;
+                        continue;
+                    }
+                    if l.contains("Output #0") {
+                        in_output = true;
+                    } else if in_output && !sent && l.contains("Video:") {
+                        if let Some(d) = parse_dims(l) {
+                            let _ = dims_tx.send(d);
+                            sent = true;
+                        }
                     }
                 }
             });
         }
         let mut got = 0u64;
         if let Some(out) = stdout {
-            got = read_frames(sh, spec, out, ctx);
+            // espera o ffmpeg informar a resolução de saída
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let dims = loop {
+                if sh.stop.load(Ordering::Relaxed) {
+                    break None;
+                }
+                match dims_rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok(d) => break Some(d),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+                    Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() > deadline => break None,
+                    Err(_) => {}
+                }
+            };
+            if let Some((w, h)) = dims {
+                got = read_frames(sh, w, h, out, ctx);
+            }
         }
         if let Some(mut c) = sh.child.lock().unwrap().take() {
             let _ = c.kill();
@@ -223,7 +307,8 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
     }
 }
 
-fn humanize(e: &str) -> String {
+pub fn humanize(e: &str) -> String {
+    let e = &redact(e);
     let l = e.to_lowercase();
     if l.contains("401") || l.contains("unauthorized") {
         "Usuário ou senha incorretos".into()
@@ -319,8 +404,8 @@ fn publish(sh: &Shared, buf: &mut Vec<u8>, motion: &mut Motion, fpsc: &mut (Inst
     }
 }
 
-fn read_frames(sh: &Shared, spec: &Spec, out: impl Read, ctx: &egui::Context) -> u64 {
-    let size = spec.w * spec.h * 3;
+fn read_frames(sh: &Shared, w: usize, h: usize, out: impl Read, ctx: &egui::Context) -> u64 {
+    let size = w * h * 3;
     let mut r = BufReader::with_capacity(size.min(1 << 20), out);
     let mut buf = vec![0u8; size];
     let mut motion = Motion::new();
@@ -337,7 +422,7 @@ fn read_frames(sh: &Shared, spec: &Spec, out: impl Read, ctx: &egui::Context) ->
             return seq;
         }
         seq += 1;
-        publish(sh, &mut buf, &mut motion, &mut fpsc, seq, spec.w, spec.h);
+        publish(sh, &mut buf, &mut motion, &mut fpsc, seq, w, h);
         ctx.request_repaint();
     }
 }
@@ -677,3 +762,38 @@ pub fn test_rtsp(ffmpeg: &str, url: &str) -> Result<String, String> {
         Err(e) => Err(format!("ffprobe indisponível: {e}")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redige_credenciais() {
+        let s = "Error opening input rtsp://admin:segredo@192.168.1.10:554/onvif1: 401";
+        let r = redact(s);
+        assert!(!r.contains("segredo") && !r.contains("admin"), "{r}");
+        assert!(r.contains("192.168.1.10"), "{r}");
+        let s = "rtsp://192.168.1.10:554/user=admin&password=abc123&channel=1&stream=0.sdp";
+        let r = redact(s);
+        assert!(!r.contains("abc123"), "{r}");
+        assert!(r.contains("&channel=1"), "{r}");
+        assert_eq!(redact("Connection refused"), "Connection refused");
+    }
+
+    #[test]
+    fn le_resolucao_da_saida() {
+        let l = "[info]   Stream #0:0: Video: rawvideo (RGB[24] / 0x18424752), rgb24(pc, gbr/unknown/unknown, progressive), 2560x1440 [SAR 1:1 DAR 16:9], q=2-31, 25 fps";
+        assert_eq!(parse_dims(l), Some((2560, 1440)));
+        assert_eq!(parse_dims("[info] Output #0, rawvideo, to 'pipe:1':"), None);
+    }
+
+    #[test]
+    fn filtro_de_video() {
+        let mut s = Spec { source: Source::Demo { ch: 1 }, w: 0, h: 0, max_h: 0, fps_limit: 0, ffmpeg: String::new(), sens: 0.0 };
+        assert_eq!(vf(&s), None);
+        s.max_h = 1080;
+        s.fps_limit = 15;
+        assert_eq!(vf(&s).unwrap(), "fps=15,scale=-2:'min(ih,1080)':flags=bilinear");
+    }
+}
+
