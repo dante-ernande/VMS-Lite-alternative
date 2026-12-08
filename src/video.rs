@@ -145,6 +145,10 @@ pub struct Spec {
 }
 
 impl Shared {
+    pub fn pid(&self) -> Option<u32> {
+        self.child.lock().ok().as_ref().and_then(|c| c.as_ref()).map(|c| c.id())
+    }
+
     /// Tempo de CPU e memória do processo ffmpeg deste fluxo.
     pub fn proc_usage(&self) -> (Option<u64>, Option<f32>) {
         match self.child.lock().ok().as_ref().and_then(|c| c.as_ref()) {

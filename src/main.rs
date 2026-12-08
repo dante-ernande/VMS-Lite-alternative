@@ -6,6 +6,7 @@ mod app;
 mod diag;
 mod audio;
 mod gpu;
+mod gpustat;
 mod i18n;
 mod lock;
 mod motion;

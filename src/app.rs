@@ -82,6 +82,7 @@ pub struct LiveStream {
     /// Uso de CPU / memória do ffmpeg deste fluxo.
     pub cpu: crate::perf::CpuMeter,
     pub mem_mb: f32,
+    pub gpu: f32,
 }
 
 /// Zoom digital de uma tela: fator e centro (em coordenadas da imagem, 0..1).
@@ -283,6 +284,9 @@ pub struct Perf {
     pub app_mem: f32,
     pub audio: crate::perf::CpuMeter,
     pub rec: HashMap<ChannelRef, crate::perf::CpuMeter>,
+    /// Só existe com o painel aberto (a leitura não é de graça).
+    pub gpu: Option<crate::gpustat::GpuMeter>,
+    pub app_gpu: f32,
 }
 
 /// Identificadores de layout exibidos na barra inferior.
@@ -791,6 +795,7 @@ impl App {
                     main,
                     cpu: Default::default(),
                     mem_mb: 0.0,
+                    gpu: 0.0,
                 },
             );
         }
@@ -1258,10 +1263,21 @@ impl App {
         self.perf.last = Some(Instant::now());
         self.perf.app.sample(crate::perf::self_ticks());
         self.perf.app_mem = crate::perf::self_mem_mb().unwrap_or(0.0);
+        let gpu = if self.show_perf {
+            if self.perf.gpu.is_none() {
+                self.perf.gpu = crate::gpustat::GpuMeter::new();
+            }
+            self.perf.gpu.as_mut().map(|m| m.sample()).unwrap_or_default()
+        } else {
+            self.perf.gpu = None;
+            HashMap::new()
+        };
+        self.perf.app_gpu = gpu.get(&std::process::id()).copied().unwrap_or(0.0);
         for s in self.streams.values_mut() {
             let (t, m) = s.handle.shared.proc_usage();
             s.cpu.sample(t);
             s.mem_mb = m.unwrap_or(0.0);
+            s.gpu = s.handle.shared.pid().and_then(|p| gpu.get(&p).copied()).unwrap_or(0.0);
         }
         let at = self.live_audio.as_ref().and_then(|a| a.handle.shared.cpu_ticks());
         self.perf.audio.sample(at);

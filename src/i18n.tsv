@@ -270,7 +270,7 @@ Senha	Password	Contraseña
 Marca / modelo de endereço	Brand / address template	Marca / plantilla de dirección
 Desempenho	Performance	Rendimiento
 da CPU no total (100% = todos os núcleos)	of total CPU (100% = all cores)	de la CPU total (100% = todos los núcleos)
-Interface {}% · {} MB de memória · {} núcleos	Interface {}% · {} MB of memory · {} cores	Interfaz {}% · {} MB de memoria · {} núcleos
+Interface {}% (GPU {}%) · {} MB de memória · {} núcleos	Interface {}% (GPU {}%) · {} MB of memory · {} cores	Interfaz {}% (GPU {}%) · {} MB de memoria · {} núcleos
 ● Vídeo convertido na GPU (YUV → RGB em shader)	● Video converted on the GPU (YUV → RGB in a shader)	● Vídeo convertido en la GPU (YUV → RGB en shader)
 ● Modo de compatibilidade: conversão de cor na CPU	● Compatibility mode: color conversion on the CPU	● Modo de compatibilidad: conversión de color en la CPU
 Fluxo	Stream	Flujo
