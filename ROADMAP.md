@@ -1,7 +1,18 @@
 # Roadmap — VMS Lite
 
-Planejamento do que vem depois da versão 1.4. A ordem dentro de cada fase é a prioridade sugerida.
+Planejamento do que vem depois da versão 1.5. A ordem dentro de cada fase é a prioridade sugerida.
 Legenda: 🔴 importante · 🟡 médio · 🟢 desejável · ✅ feito · ⏸ adiado
+
+---
+
+## ✅ Versão 1.5 (feito)
+
+- ✅ Avisos por Telegram e e-mail com foto
+- ✅ Uso de GPU por processo no painel de desempenho
+- ✅ Log de diagnóstico opcional
+- ✅ `app.rs` e `live.rs` divididos em módulos
+
+Os avisos **não foram testados com o Telegram nem com um servidor de e-mail reais** (o Telegram só contra um servidor local).
 
 ---
 
@@ -101,7 +112,7 @@ Hoje cada câmera é decodificada por um processo `ffmpeg` separado, que entrega
 - ✅ **Zonas de detecção** (desenhar áreas a ignorar, como árvores ou rua)
 - ✅ Sensibilidade por câmera
 - ✅ **Notificações do Windows** com foto
-- [ ] Avisos por Telegram/e-mail com foto
+- ✅ Avisos por Telegram/e-mail com foto
 - [ ] Detecção de **pessoas e veículos** com um modelo ONNX leve (opcional, local, sem nuvem)
 
 ### 🟡 ONVIF
@@ -115,7 +126,7 @@ Hoje cada câmera é decodificada por um processo `ffmpeg` separado, que entrega
 
 Restou desta fase:
 - ⏸ Decodificação direto na GPU (D3D11VA) sem cópia — ver "Por que o D3D11VA ficou para depois"
-- [ ] Uso da **GPU** por câmera no painel de desempenho (hoje mostra CPU e memória)
+- ✅ Uso da **GPU** por câmera no painel de desempenho
 - [ ] Mais idiomas (a tabela `src/i18n.tsv` aceita novas colunas com pouca mudança no código)
 
 ---
@@ -130,9 +141,9 @@ Restou desta fase:
 
 ## Dívida técnica
 
-- [ ] `app.rs` e `live.rs` estão grandes (~1.500 linhas): separar mosaico, painel PTZ, gravação e som em módulos (o painel de desempenho, a ajuda e as janelas separadas já foram para `panels.rs`)
+- ✅ `app.rs` e `live.rs` divididos: gravação, som, reprodução, árvore e painel direito em módulos próprios
 - [ ] Testar a bandeja, as janelas separadas e a resolução adaptativa com câmeras RTSP reais (validados até aqui com as câmeras de demonstração)
 - ✅ A página de Configurações compara os campos em vez de serializar a configuração
 - [ ] Mais testes: layouts, montagem de URLs RTSP, varredura de gravações, ONVIF (com respostas gravadas)
 - ✅ `cargo clippy` no CI, sem avisos
-- [ ] Logs de diagnóstico em arquivo (opcional) para facilitar suporte
+- ✅ Logs de diagnóstico em arquivo (opcional) para facilitar suporte

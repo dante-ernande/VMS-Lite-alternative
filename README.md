@@ -37,6 +37,9 @@ Monitor de câmeras IP leve e rápido, escrito em Rust com [egui](https://github
 - **ONVIF**: preenche o endereço de vídeo, lista as posições salvas e acerta o relógio da câmera
 - **Zonas ignoradas** e sensibilidade por câmera, com notificação do Windows e foto
 
+- **Avisos por Telegram ou e-mail** com foto (desligados por padrão)
+- **Uso de GPU** por câmera no painel de desempenho e **log de diagnóstico** opcional
+
 ## Atalhos
 
 | Tecla | Ação |
@@ -75,6 +78,15 @@ O áudio vem pela mesma conexão RTSP do vídeo: o ffmpeg da câmera entrega o P
 ## Segurança
 
 As senhas das câmeras são gravadas cifradas com a DPAPI, ligadas ao seu usuário do Windows: copiar o `config.json` para outro PC exige digitá-las de novo. Versões anteriores à 1.3 não leem as senhas cifradas. Se esquecer a senha do app, feche-o e apague o valor de `lock_hash` no `config.json`.
+
+## Avisos por Telegram e e-mail
+
+Ligue em *Configurações → Avisos por Telegram e e-mail* e use **Enviar aviso de teste**. A foto da cena sai do seu PC pelo serviço escolhido.
+
+- **Telegram**: crie um bot com o `@BotFather`, copie o token, mande uma mensagem ao bot e pegue o ID da conversa em `https://api.telegram.org/bot<token>/getUpdates`.
+- **E-mail**: servidor SMTP com TLS (porta 587 ou 465). No Gmail use uma *senha de app*.
+
+Token e senha são cifrados como as senhas das câmeras. O envio usa o `curl` que vem no Windows 10/11.
 
 ## Instalador
 
