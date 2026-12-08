@@ -49,6 +49,8 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
             });
             if let Some(c) = chosen {
                 app.player.cam = Some(c);
+                app.player.mark_in = None;
+                app.player.mark_out = None;
                 app.stop_player();
                 app.scan_recordings();
             }
@@ -70,6 +72,8 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
                     changed = true;
                 }
                 if changed {
+                    app.player.mark_in = None;
+                    app.player.mark_out = None;
                     app.stop_player();
                     app.scan_recordings();
                 }
@@ -112,7 +116,7 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
         });
 
     egui::TopBottomPanel::bottom("pb_timeline")
-        .exact_height(126.0)
+        .exact_height(162.0)
         .frame(egui::Frame::new().fill(p.panel).inner_margin(Margin::symmetric(16, 10)).stroke(Stroke::new(1.0, p.border)))
         .show(ctx, |ui| {
             // controles
@@ -163,7 +167,7 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
                 }
                 ui.separator();
                 let snd = app.cfg.audio_playback;
-                let tip = if (app.player.speed - 1.0).abs() < 0.01 { tr("Som da gravação") } else { tr("O som toca só na velocidade 1×") };
+                let tip = if app.player.speed <= 2.0 { tr("Som da gravação") } else { tr("O som toca até a velocidade 2×") };
                 if ui.selectable_label(snd, if snd { tr("🔊 Som") } else { tr("🔇 Som") }).on_hover_text(tip).clicked() {
                     app.cfg.audio_playback = !snd;
                     app.mark_dirty();
@@ -189,7 +193,9 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
                     }
                 });
             });
-            ui.add_space(8.0);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| export_controls(app, ui));
+            ui.add_space(6.0);
             timeline(app, ui, ctx);
         });
 
@@ -232,60 +238,163 @@ pub fn playback(app: &mut App, ctx: &egui::Context) {
     });
 }
 
+/// Marcar início/fim e exportar.
+fn export_controls(app: &mut App, ui: &mut Ui) {
+    let hms = |s: f64| format!("{:02}:{:02}:{:02}", s as u32 / 3600, s as u32 / 60 % 60, s as u32 % 60);
+    let pos = app.day_pos();
+    let a = app.player.mark_in.map(hms).unwrap_or_else(|| tr("Início").into());
+    if ui.add_enabled(pos.is_some(), egui::Button::new(format!("[ {a}"))).on_hover_text(tr("Marcar o início do trecho")).clicked() {
+        app.player.mark_in = pos;
+        if app.player.mark_out.zip(pos).map(|(o, p)| o <= p).unwrap_or(false) {
+            app.player.mark_out = None;
+        }
+    }
+    let b = app.player.mark_out.map(hms).unwrap_or_else(|| tr("Fim").into());
+    if ui.add_enabled(pos.is_some(), egui::Button::new(format!("{b} ]"))).on_hover_text(tr("Marcar o fim do trecho")).clicked() {
+        app.player.mark_out = pos;
+        if app.player.mark_in.zip(pos).map(|(i, p)| i >= p).unwrap_or(false) {
+            app.player.mark_in = None;
+        }
+    }
+    let ready = app.player.mark_in.is_some() && app.player.mark_out.is_some() && !app.player.exporting;
+    let label = if app.player.exporting { tr("Exportando…") } else { tr("⬇  Exportar MP4") };
+    if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
+        app.export_marked();
+    }
+    if app.player.view_span < 86400.0 && ui.button("24 h").on_hover_text(tr("Mostrar o dia inteiro")).clicked() {
+        app.player.view_start = 0.0;
+        app.player.view_span = 86400.0;
+    }
+}
+
+const DAY: f64 = 86400.0;
+const MIN_SPAN: f64 = 120.0;
+
+/// Nova janela da linha do tempo, com zoom (`factor`) em volta de `at`.
+fn zoom_view(start: f64, span: f64, at: f64, factor: f64) -> (f64, f64) {
+    let new = (span * factor).clamp(MIN_SPAN, DAY);
+    let start = at - (at - start) * new / span;
+    (start.clamp(0.0, DAY - new), new)
+}
+
+/// Intervalo entre as marcas para caberem uns 8–12 rótulos.
+fn tick_step(span: f64) -> f64 {
+    [10.0, 30.0, 60.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 10800.0]
+        .into_iter()
+        .find(|s| span / s <= 12.0)
+        .unwrap_or(10800.0)
+}
+
 fn timeline(app: &mut App, ui: &mut Ui, ctx: &egui::Context) {
     let p = app.pal;
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click_and_drag());
     let painter = ui.painter_at(rect.expand(2.0));
     let bar = Rect::from_min_max(pos2(rect.left(), rect.top() + 4.0), pos2(rect.right(), rect.top() + 32.0));
+
+    // roda do mouse: zoom no cursor; rolagem horizontal (ou Shift): desliza
+    if let Some(hp) = resp.hover_pos() {
+        let d = ui.input(|i| i.smooth_scroll_delta);
+        let (mut start, mut span) = (app.player.view_start, app.player.view_span);
+        if d.y != 0.0 {
+            let at = start + ((hp.x - bar.left()) / bar.width()) as f64 * span;
+            (start, span) = zoom_view(start, span, at, (-d.y as f64 / 200.0).exp());
+        }
+        if d.x != 0.0 {
+            start = (start - (d.x / bar.width()) as f64 * span).clamp(0.0, DAY - span);
+        }
+        app.player.view_start = start;
+        app.player.view_span = span;
+    }
+    // acompanha a reprodução quando ela sai da janela
+    if app.player.handle.is_some() && app.player.scrub.is_none() {
+        if let Some(pos) = app.day_pos() {
+            let (s, w) = (app.player.view_start, app.player.view_span);
+            if pos > s + w && pos < s + w + 5.0 {
+                app.player.view_start = (pos - w * 0.05).clamp(0.0, DAY - w);
+            }
+        }
+    }
+    let (start, span) = (app.player.view_start, app.player.view_span);
+    let x_of = |s: f64| bar.left() + ((s - start) / span) as f32 * bar.width();
+    let s_of = |x: f32| (start + ((x - bar.left()) / bar.width()) as f64 * span).clamp(0.0, DAY - 1.0);
+    let hms = |s: f64| format!("{:02}:{:02}:{:02}", s as u32 / 3600, s as u32 / 60 % 60, s as u32 % 60);
+
     painter.rect_filled(bar, 6.0, p.panel2);
-    let day = 86400.0f32;
-    let x_of = |s: f32| bar.left() + s / day * bar.width();
+    let inner = ui.painter_at(bar);
     let day0 = app.player.date.and_hms_opt(0, 0, 0).unwrap();
     for f in &app.player.files {
-        let s = (f.start - day0).num_seconds() as f32;
-        let r = Rect::from_min_max(pos2(x_of(s), bar.top() + 3.0), pos2(x_of(s + f.dur as f32).max(x_of(s) + 2.0), bar.bottom() - 3.0));
-        painter.rect_filled(r, 2.0, p.accent.gamma_multiply(0.85));
+        let s = (f.start - day0).num_seconds() as f64;
+        let r = Rect::from_min_max(pos2(x_of(s), bar.top() + 3.0), pos2(x_of(s + f.dur).max(x_of(s) + 2.0), bar.bottom() - 3.0));
+        inner.rect_filled(r, 2.0, p.accent.gamma_multiply(0.85));
+    }
+    // trecho marcado
+    if let (Some(a), Some(b)) = (app.player.mark_in, app.player.mark_out) {
+        inner.rect_filled(Rect::from_min_max(pos2(x_of(a), bar.top()), pos2(x_of(b), bar.bottom())), 0.0, p.ok.gamma_multiply(0.35));
+    }
+    for m in [app.player.mark_in, app.player.mark_out].into_iter().flatten() {
+        inner.line_segment([pos2(x_of(m), bar.top()), pos2(x_of(m), bar.bottom())], Stroke::new(2.0, p.ok));
     }
     // marcas de movimento do dia
     for e in app.events.iter().filter(|e| e.kind == EvKind::Motion && e.cam == app.player.cam) {
         if e.time.date_naive() == app.player.date {
-            let s = e.time.num_seconds_from_midnight() as f32;
-            painter.circle_filled(pos2(x_of(s), bar.bottom() - 2.0), 2.5, p.warn);
+            inner.circle_filled(pos2(x_of(e.time.num_seconds_from_midnight() as f64), bar.bottom() - 2.0), 2.5, p.warn);
         }
     }
-    for h in 0..=24 {
-        let x = x_of(h as f32 * 3600.0);
-        let major = h % 3 == 0;
-        painter.line_segment([pos2(x, bar.bottom()), pos2(x, bar.bottom() + if major { 7.0 } else { 4.0 })], Stroke::new(1.0, p.dim));
-        if major && h < 24 {
-            painter.text(pos2(x + 2.0, bar.bottom() + 8.0), Align2::LEFT_TOP, format!("{h:02}:00"), FontId::proportional(11.0), p.dim);
+    let step = tick_step(span);
+    let mut s = (start / step).ceil() * step;
+    while s <= start + span {
+        let x = x_of(s);
+        painter.line_segment([pos2(x, bar.bottom()), pos2(x, bar.bottom() + 6.0)], Stroke::new(1.0, p.dim));
+        if s < DAY && x < bar.right() - 30.0 {
+            let t = if step < 60.0 { hms(s) } else { hms(s)[..5].to_string() };
+            painter.text(pos2(x + 2.0, bar.bottom() + 8.0), Align2::LEFT_TOP, t, FontId::proportional(11.0), p.dim);
         }
+        s += step;
     }
     // agora
     if app.player.date == Local::now().date_naive() {
-        let s = Local::now().num_seconds_from_midnight() as f32;
-        painter.line_segment([pos2(x_of(s), bar.top()), pos2(x_of(s), bar.bottom())], Stroke::new(1.0, p.ok.gamma_multiply(0.7)));
+        let x = x_of(Local::now().num_seconds_from_midnight() as f64);
+        inner.line_segment([pos2(x, bar.top()), pos2(x, bar.bottom())], Stroke::new(1.0, p.ok.gamma_multiply(0.7)));
     }
-    // cabeça de reprodução
-    if let Some(f) = app.player.cur.and_then(|i| app.player.files.get(i)) {
-        let s = (f.start - day0).num_seconds() as f32 + app.player.pos() as f32;
+    // cabeça de reprodução (ou a posição arrastada)
+    if let Some(s) = app.player.scrub.or_else(|| app.day_pos()) {
         let x = x_of(s);
-        painter.line_segment([pos2(x, bar.top() - 3.0), pos2(x, bar.bottom() + 3.0)], Stroke::new(2.0, Color32::WHITE));
-        painter.circle_filled(pos2(x, bar.top() - 3.0), 4.0, Color32::WHITE);
+        if (bar.left() - 1.0..=bar.right() + 1.0).contains(&x) {
+            painter.line_segment([pos2(x, bar.top() - 3.0), pos2(x, bar.bottom() + 3.0)], Stroke::new(2.0, Color32::WHITE));
+            painter.circle_filled(pos2(x, bar.top() - 3.0), 4.0, Color32::WHITE);
+        }
     }
-    if let Some(hp) = resp.hover_pos() {
-        let s = ((hp.x - bar.left()) / bar.width() * day).clamp(0.0, day - 1.0);
-        let t = day0 + CDur::seconds(s as i64);
-        painter.line_segment([pos2(hp.x, bar.top()), pos2(hp.x, bar.bottom())], Stroke::new(1.0, p.text.gamma_multiply(0.5)));
-        let g = painter.layout_no_wrap(t.format("%H:%M:%S").to_string(), FontId::proportional(11.5), Color32::WHITE);
-        let r = Rect::from_min_size(pos2(hp.x - g.size().x / 2.0 - 5.0, bar.top() - 2.0 - g.size().y - 4.0), g.size() + vec2(10.0, 4.0));
-        let _ = r;
-        resp.clone().on_hover_text(t.format("%H:%M:%S").to_string());
-    }
-    if resp.clicked() {
+
+    // arrastar mostra a prévia; soltar reproduz a partir dali
+    if resp.dragged() {
         if let Some(pp) = resp.interact_pointer_pos() {
-            let s = ((pp.x - bar.left()) / bar.width() * day).clamp(0.0, day - 1.0);
-            app.seek_day(ctx, s as f64);
+            let s = s_of(pp.x);
+            app.player.scrub = Some(s);
+            app.want_thumb(s);
+            egui::Area::new(egui::Id::new("scrub_thumb"))
+                .order(egui::Order::Tooltip)
+                .pivot(Align2::CENTER_BOTTOM)
+                .fixed_pos(pos2(pp.x.clamp(rect.left() + 128.0, rect.right() - 128.0), rect.top() - 50.0))
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        if let Some((_, t)) = &app.player.thumb {
+                            ui.image((t.id(), t.size_vec2()));
+                        }
+                        ui.label(hms(s));
+                    });
+                });
+        }
+    } else if let Some(hp) = resp.hover_pos() {
+        painter.line_segment([pos2(hp.x, bar.top()), pos2(hp.x, bar.bottom())], Stroke::new(1.0, p.text.gamma_multiply(0.5)));
+        resp.clone().on_hover_text(format!("{}\n{}", hms(s_of(hp.x)), tr("Role para aproximar · arraste para ver a prévia")));
+    }
+    if resp.drag_stopped() {
+        if let Some(s) = app.player.scrub.take() {
+            app.seek_day(ctx, s);
+        }
+    } else if resp.clicked() {
+        if let Some(pp) = resp.interact_pointer_pos() {
+            app.seek_day(ctx, s_of(pp.x));
         }
     }
 }
@@ -880,7 +989,7 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                         section_title(ui, &p, tr("Som"));
                         ui.add_space(4.0);
                         ui.checkbox(&mut app.cfg.audio_auto, tr("Ligar o som automaticamente ao ampliar uma câmera"));
-                        ui.checkbox(&mut app.cfg.audio_playback, tr("Tocar o som das gravações (velocidade 1×)"));
+                        ui.checkbox(&mut app.cfg.audio_playback, tr("Tocar o som das gravações (até 2×)"));
                         ui.horizontal(|ui| {
                             ui.label(tr("Volume"));
                             let mut v = app.cfg.audio_volume * 100.0;
@@ -1055,4 +1164,21 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_da_linha_do_tempo() {
+        // aproxima mantendo o ponto sob o cursor no lugar
+        let (s, w) = zoom_view(0.0, DAY, 43200.0, 0.5);
+        assert_eq!((s, w), (21600.0, 43200.0));
+        // não passa das bordas nem do mínimo
+        assert_eq!(zoom_view(0.0, DAY, 100.0, 2.0), (0.0, DAY));
+        assert_eq!(zoom_view(0.0, DAY, DAY, 0.0).1, MIN_SPAN);
+        assert_eq!(tick_step(DAY), 10800.0);
+        assert_eq!(tick_step(MIN_SPAN), 10.0);
+    }
 }

@@ -10,6 +10,7 @@ mod security;
 mod storage;
 mod icon;
 mod config;
+mod export;
 mod onvif;
 mod pages;
 mod panels;

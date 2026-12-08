@@ -133,6 +133,18 @@ pub struct Player {
     pub res: [usize; 2],
     /// Último quadro exibido (continua na tela durante a pausa).
     pub last_src: Option<Arc<video::Shared>>,
+    /// Janela visível da linha do tempo (segundos do dia).
+    pub view_start: f64,
+    pub view_span: f64,
+    /// Trecho marcado para exportar (segundos do dia).
+    pub mark_in: Option<f64>,
+    pub mark_out: Option<f64>,
+    /// Posição sendo arrastada.
+    pub scrub: Option<f64>,
+    /// Prévia: (segundo do dia, imagem).
+    pub thumb: Option<(f64, TextureHandle)>,
+    pub thumb_busy: bool,
+    pub exporting: bool,
 }
 
 /// Som ao vivo de uma câmera.
@@ -161,6 +173,8 @@ pub enum Bg {
     Duration(PathBuf, Option<f64>),
     FfmpegCheck(Result<String, String>),
     Storage(crate::storage::Report),
+    Thumb(f64, Option<egui::ColorImage>),
+    Export(Result<PathBuf, String>),
 }
 
 pub struct App {
@@ -417,6 +431,14 @@ impl App {
                 audio: None,
                 res: [1280, 720],
                 last_src: None,
+                view_start: 0.0,
+                view_span: 86400.0,
+                mark_in: None,
+                mark_out: None,
+                scrub: None,
+                thumb: None,
+                thumb_busy: false,
+                exporting: false,
             },
             durations: HashMap::new(),
             probing: HashSet::new(),
@@ -1411,8 +1433,8 @@ impl App {
         let h = video::start(spec, ctx.clone());
         self.player.last_src = Some(h.shared.clone());
         self.player.handle = Some(h);
-        if self.cfg.audio_playback && (self.player.speed - 1.0).abs() < 0.01 {
-            let src = AudioSource::File { path, offset };
+        if self.cfg.audio_playback && self.player.speed <= 2.0 {
+            let src = AudioSource::File { path, offset, speed: self.player.speed };
             self.player.audio = Some(audio::start(self.cfg.ffmpeg.clone(), src, self.cfg.audio_device.clone(), self.cfg.audio_volume, ctx.clone()));
         }
         self.player.cur = Some(idx);
@@ -1450,6 +1472,55 @@ impl App {
         self.player.cur = None;
         self.player.base = 0.0;
         self.player.paused = false;
+        self.player.scrub = None;
+        self.player.thumb = None;
+    }
+
+    /// Posição atual em segundos do dia.
+    pub fn day_pos(&self) -> Option<f64> {
+        let f = self.player.files.get(self.player.cur?)?;
+        let day0 = self.player.date.and_hms_opt(0, 0, 0)?;
+        Some((f.start - day0).num_milliseconds() as f64 / 1000.0 + self.player.pos())
+    }
+
+    fn day_files(&self) -> Vec<(PathBuf, f64, f64)> {
+        let Some(day0) = self.player.date.and_hms_opt(0, 0, 0) else { return Vec::new() };
+        self.player.files.iter().map(|f| (f.path.clone(), (f.start - day0).num_seconds() as f64, f.dur)).collect()
+    }
+
+    /// Pede a prévia do instante (uma de cada vez).
+    pub fn want_thumb(&mut self, secs: f64) {
+        let near = self.player.thumb.as_ref().map(|(t, _)| (t - secs).abs() < 1.0).unwrap_or(false);
+        if self.player.thumb_busy || near {
+            return;
+        }
+        let Some((path, start, _)) = self.day_files().into_iter().find(|(_, s, d)| secs >= *s && secs < s + d) else { return };
+        self.player.thumb_busy = true;
+        let (tx, ff) = (self.bg_tx.clone(), self.cfg.ffmpeg.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Bg::Thumb(secs, crate::export::thumbnail(&ff, &path, secs - start)));
+        });
+    }
+
+    /// Salva o trecho marcado como `.mp4` na pasta `exportados`.
+    pub fn export_marked(&mut self) {
+        let (Some(a), Some(b), Some(c)) = (self.player.mark_in, self.player.mark_out, self.player.cam) else { return };
+        let parts = crate::export::plan(&self.day_files(), a, b);
+        let name: String =
+            self.cfg.channel_name(c).chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
+        let t = a as u32;
+        let out = self.cfg.record_dir.join("exportados").join(format!(
+            "{name}_{}_{:02}{:02}{:02}.mp4",
+            self.player.date.format("%Y%m%d"),
+            t / 3600,
+            t / 60 % 60,
+            t % 60
+        ));
+        self.player.exporting = true;
+        let (tx, ff) = (self.bg_tx.clone(), self.cfg.ffmpeg.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Bg::Export(crate::export::run(&ff, &parts, &out)));
+        });
     }
 
     fn tick_player(&mut self, ctx: &egui::Context) {
@@ -1496,7 +1567,7 @@ impl App {
 
     // ------------------------------------------------------------ tarefas de fundo
 
-    fn drain_bg(&mut self) {
+    fn drain_bg(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.bg_rx.try_recv() {
             match msg {
                 Bg::Test(r) => {
@@ -1534,6 +1605,23 @@ impl App {
                     }
                 }
                 Bg::FfmpegCheck(r) => self.ffmpeg_info = Some(r),
+                Bg::Thumb(secs, img) => {
+                    self.player.thumb_busy = false;
+                    if let Some(img) = img {
+                        self.player.thumb = Some((secs, ctx.load_texture("thumb", img, TextureOptions::LINEAR)));
+                    }
+                }
+                Bg::Export(r) => {
+                    self.player.exporting = false;
+                    match r {
+                        Ok(path) => {
+                            let msg = crate::i18n::trf("Trecho exportado: {}", &[&path.display()]);
+                            self.log(EvKind::Record, None, msg.clone());
+                            self.toast(msg);
+                        }
+                        Err(e) => self.toast(crate::i18n::trf("Erro ao exportar: {}", &[&e])),
+                    }
+                }
                 Bg::Storage(r) => {
                     self.storage_busy = false;
                     self.disk_usage = r.usage;
@@ -1696,7 +1784,7 @@ impl eframe::App for App {
                 s.handle.shared.sens.store(sens.to_bits(), std::sync::atomic::Ordering::Relaxed);
             }
         }
-        self.drain_bg();
+        self.drain_bg(ctx);
 
         // ronda automática
         if self.tour && self.tab == Tab::Live {

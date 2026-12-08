@@ -29,7 +29,7 @@ pub enum AudioStatus {
 #[derive(Clone, Debug)]
 pub enum AudioSource {
     Rtsp { url: String },
-    File { path: PathBuf, offset: f64 },
+    File { path: PathBuf, offset: f64, speed: f32 },
     /// Áudio que já vem pela conexão do vídeo.
     Tap(Arc<AudioTap>),
 }
@@ -308,11 +308,17 @@ fn run(sh: &Arc<AudioShared>, ffmpeg: &str, src: &AudioSource, output: &str, ctx
                 ]);
                 cmd.arg("-i").arg(url);
             }
-            AudioSource::File { path, offset } => {
-                cmd.args(["-ss", &format!("{:.2}", offset.max(0.0)), "-readrate", "1"]);
+            AudioSource::File { path, offset, speed } => {
+                cmd.args(["-ss", &format!("{:.2}", offset.max(0.0)), "-readrate", &format!("{speed:.2}")]);
                 cmd.arg("-i").arg(path);
             }
             AudioSource::Tap(_) => return,
+        }
+        if let AudioSource::File { speed, .. } = src {
+            if (speed - 1.0).abs() > 0.01 {
+                // muda a velocidade sem mudar o tom
+                cmd.args(["-af", &format!("atempo={speed:.2}")]);
+            }
         }
         cmd.args(["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "2", "-ar"])
             .arg(rate.to_string())

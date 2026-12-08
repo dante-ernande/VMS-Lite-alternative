@@ -65,11 +65,11 @@ Hoje cada câmera é decodificada por um processo `ffmpeg` separado, que entrega
 - ✅ Avisar quando a câmera usa a senha padrão ou vazia
 
 ### 🟡 Reprodução
-- [ ] **Início mais rápido ao buscar** na linha do tempo (hoje leva ~1–2 s por causa do `-readrate` depois do seek)
-- [ ] Arrastar a cabeça de reprodução (scrub) com prévia
-- [ ] Zoom na linha do tempo (dia → hora → minutos)
-- [ ] **Exportar trecho** (de/até) para `.mp4` com um clique
-- [ ] Velocidades com som (atempo) em 0,5× e 2×
+- [ ] **Início mais rápido ao buscar** na linha do tempo — medido em arquivo local: ~300 ms, quase tudo para iniciar o ffmpeg; falta reproduzir os 1–2 s com gravações reais
+- ✅ Arrastar a cabeça de reprodução (scrub) com prévia
+- ✅ Zoom na linha do tempo (dia → hora → minutos)
+- ✅ **Exportar trecho** (de/até) para `.mp4` com um clique
+- ✅ Velocidades com som (atempo) em 0,5× e 2×
 
 ---
 
