@@ -29,6 +29,10 @@ Monitor de câmeras IP leve e rápido, escrito em Rust com [egui](https://github
 - **Português, English, Español** (Configurações → Aparência)
 - Janela de atalhos (`F1`)
 
+- **Gravação por agenda**, **pré-gravação** (segundos antes do movimento) e **limite de disco** por dias ou GB
+- **Alerta de barulho alto** e escolha da saída de som
+- **Segurança**: senhas das câmeras cifradas pelo Windows, senha opcional do app e aviso de senha fraca
+
 ## Atalhos
 
 | Tecla | Ação |
@@ -58,11 +62,19 @@ cargo run --release
 
 O executável fica em `target/release/vms-lite.exe`.
 
-Testes: `cargo test --release`.
+Testes: `cargo test --release` (com `-- --include-ignored` roda também os que usam o ffmpeg).
 
 ## Som: como funciona
 
-O som de cada câmera é decodificado por um processo ffmpeg separado, que pede à câmera **só a trilha de áudio** (`-allowed_media_types audio`), então quase não consome rede. O PCM é tocado pela saída de som padrão do Windows (via [cpal](https://github.com/RustAudio/cpal)) com ~150 ms de buffer. Só uma câmera toca por vez. Se o fluxo secundário não tiver som, o app tenta o principal; se nenhum tiver, aparece "sem áudio" — nesse caso ative o áudio/microfone no app da câmera (no iCSee: *Configurações → Áudio*).
+O áudio vem pela mesma conexão RTSP do vídeo: o ffmpeg da câmera entrega o PCM ao app por um socket local (`127.0.0.1`). Se a câmera não estiver aberta no mosaico, ou se a opção estiver desligada em *Configurações → Som*, o app abre uma conexão só de áudio. O som é tocado pela saída escolhida (via [cpal](https://github.com/RustAudio/cpal)). Só uma câmera toca por vez. Se aparecer "sem áudio", ative o microfone no app da câmera (no iCSee: *Configurações → Áudio*).
+
+## Segurança
+
+As senhas das câmeras são gravadas cifradas com a DPAPI, ligadas ao seu usuário do Windows: copiar o `config.json` para outro PC exige digitá-las de novo. Versões anteriores à 1.3 não leem as senhas cifradas. Se esquecer a senha do app, feche-o e apague o valor de `lock_hash` no `config.json`.
+
+## Instalador
+
+O CI gera o instalador. Para gerar no seu PC: `cargo build --release`, copie `ffmpeg.exe` e `ffprobe.exe` para `packaging/ffmpeg/` e rode `ISCC packaging\installer.iss` (Inno Setup 6).
 
 ## Novidades da 1.2
 

@@ -38,9 +38,11 @@ pub struct ChanCfg {
     pub mirror: bool,
     /// 0 = automática, 1 = sempre principal, 2 = sempre leve.
     pub quality: u8,
+    /// Gravar este canal nos horários da agenda.
+    pub scheduled: bool,
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
 pub struct Device {
     pub id: u32,
@@ -50,6 +52,8 @@ pub struct Device {
     pub rtsp_port: u16,
     pub onvif_port: u16,
     pub user: String,
+    /// Cifrada no arquivo com a DPAPI do Windows.
+    #[serde(with = "crate::security::secret")]
     pub password: String,
     pub channels: u8,
     pub path_template: String,
@@ -151,7 +155,7 @@ pub const MAX_HEIGHTS: &[(u32, &str)] = &[
 ];
 
 /// Uma visualização salva (layout + câmeras em cada posição).
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
 pub struct View {
     pub name: String,
@@ -165,7 +169,7 @@ impl Default for View {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
 pub struct Config {
     pub devices: Vec<Device>,
@@ -211,6 +215,27 @@ pub struct Config {
     pub show_tree: bool,
     pub views: Vec<View>,
     pub active_view: usize,
+    /// Senha do app (hash; vazio = sem senha). Protege Dispositivos e Configurações.
+    pub lock_hash: String,
+    /// Pedir a senha também para abrir o app.
+    pub lock_open: bool,
+    /// Trazer vídeo e som pela mesma conexão.
+    pub shared_audio: bool,
+    /// Nome da saída de som (vazio = padrão do Windows).
+    pub audio_device: String,
+    /// Avisar quando o som de uma câmera aberta passar do limite.
+    pub noise_alert: bool,
+    /// Limite do aviso de barulho (pico 0..=1).
+    pub noise_threshold: f32,
+    pub schedule: crate::storage::Schedule,
+    /// Gravar por movimento só nos horários da agenda.
+    pub motion_in_schedule: bool,
+    /// Segundos guardados antes do movimento (0 = desligado).
+    pub prerecord_secs: u32,
+    /// Apagar gravações com mais de N dias (0 = nunca).
+    pub max_days: u32,
+    /// Tamanho máximo das gravações em GB (0 = sem limite).
+    pub max_gb: u32,
 }
 
 fn home() -> PathBuf {
@@ -269,6 +294,17 @@ impl Default for Config {
             show_tree: true,
             views: Vec::new(),
             active_view: 0,
+            lock_hash: String::new(),
+            lock_open: false,
+            shared_audio: true,
+            audio_device: String::new(),
+            noise_alert: false,
+            noise_threshold: 0.5,
+            schedule: Default::default(),
+            motion_in_schedule: false,
+            prerecord_secs: 0,
+            max_days: 0,
+            max_gb: 0,
         }
     }
 }

@@ -42,6 +42,81 @@ pub struct Shared {
     pub sens: AtomicU32,
     /// Velocidade PTZ simulada (somente demonstração): pan, tilt, zoom.
     pub ptz: Mutex<[f32; 3]>,
+    /// Som que vem pela mesma conexão do vídeo.
+    pub tap: Arc<AudioTap>,
+}
+
+/// Áudio PCM (`f32` estéreo) entregue pelo mesmo ffmpeg do vídeo, por um
+/// socket local. É sempre lido (mede o nível); só vai para a placa de som
+/// quando alguém está ouvindo.
+#[derive(Default, Debug)]
+pub struct AudioTap {
+    /// Taxa de amostragem pedida (0 = desligado).
+    pub rate: u32,
+    /// A câmera não tem trilha de áudio (ou não deu para usá-la aqui).
+    pub failed: AtomicBool,
+    /// Já chegou áudio.
+    pub got: AtomicBool,
+    /// Maior pico 0..=1 desde a última leitura (f32 em bits).
+    level: AtomicU32,
+    pub sink: Mutex<Option<mpsc::SyncSender<Vec<u8>>>>,
+}
+
+impl AudioTap {
+    /// Lê e zera o pico, para um estalo curto não passar entre duas leituras.
+    pub fn take_peak(&self) -> f32 {
+        f32::from_bits(self.level.swap(0, Ordering::Relaxed))
+    }
+
+    fn feed(&self, data: &[u8]) {
+        let peak = data.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]).abs()).fold(0.0f32, f32::max);
+        self.level.fetch_max(peak.min(1.0).to_bits(), Ordering::Relaxed);
+        self.got.store(true, Ordering::Relaxed);
+        if let Ok(s) = self.sink.lock() {
+            if let Some(tx) = s.as_ref() {
+                // nunca bloqueia: o vídeo vem pelo mesmo processo
+                let _ = tx.try_send(data.to_vec());
+            }
+        }
+    }
+}
+
+/// Aceita a conexão do ffmpeg e lê o áudio até ele fechar.
+fn read_tap(listener: std::net::TcpListener, tap: Arc<AudioTap>, done: Arc<AtomicBool>) {
+    if listener.set_nonblocking(true).is_err() {
+        return;
+    }
+    let mut sock = loop {
+        match listener.accept() {
+            Ok((s, _)) => break s,
+            Err(_) if done.load(Ordering::Relaxed) => return,
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    if sock.set_nonblocking(false).is_err() {
+        return;
+    }
+    let mut buf = [0u8; 8192];
+    let mut carry: Vec<u8> = Vec::new();
+    while let Ok(n) = sock.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        carry.extend_from_slice(&buf[..n]);
+        let whole = carry.len() / 8 * 8;
+        if whole > 0 {
+            tap.feed(&carry[..whole]);
+            carry.drain(..whole);
+        }
+    }
+}
+
+/// Segunda saída do ffmpeg: o áudio (se existir) para o socket local.
+fn tap_output_args(cmd: &mut Command, rate: u32, port: u16) {
+    cmd.args(["-map", "0:a:0?", "-vn", "-sn", "-dn", "-ac", "2", "-ar"])
+        .arg(rate.to_string())
+        .args(["-flush_packets", "1", "-f", "f32le"])
+        .arg(format!("tcp://127.0.0.1:{port}"));
 }
 
 #[derive(Clone, Debug)]
@@ -63,6 +138,8 @@ pub struct Spec {
     pub fps_limit: u32,
     pub ffmpeg: String,
     pub sens: f32,
+    /// Taxa do áudio trazido junto com o vídeo (0 = só vídeo).
+    pub audio_rate: u32,
 }
 
 impl Shared {
@@ -127,6 +204,7 @@ pub fn start(spec: Spec, ctx: egui::Context) -> Handle {
         child: Mutex::new(None),
         sens: AtomicU32::new(spec.sens.to_bits()),
         ptz: Mutex::new([0.0; 3]),
+        tap: Arc::new(AudioTap { rate: spec.audio_rate, ..Default::default() }),
     });
     let sh = shared.clone();
     std::thread::Builder::new()
@@ -302,6 +380,7 @@ fn sleep_unless_stopped(sh: &Shared, d: Duration) {
 
 fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
     let mut backoff = 2u64;
+    let mut tap_fails = 0;
     loop {
         if sh.stop.load(Ordering::SeqCst) {
             return;
@@ -335,6 +414,17 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
             cmd.args(["-vf", &f]);
         }
         cmd.args(["-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"]);
+        let done = Arc::new(AtomicBool::new(false));
+        let mut tapped = false;
+        if matches!(spec.source, Source::Rtsp { .. }) && spec.audio_rate > 0 && !sh.tap.failed.load(Ordering::Relaxed) {
+            let bound = std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| Ok((l.local_addr()?.port(), l)));
+            if let Ok((port, listener)) = bound {
+                tap_output_args(&mut cmd, spec.audio_rate, port);
+                let (tap, done) = (sh.tap.clone(), done.clone());
+                std::thread::spawn(move || read_tap(listener, tap, done));
+                tapped = true;
+            }
+        }
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         hidden(&mut cmd);
         let mut child = match cmd.spawn() {
@@ -364,8 +454,11 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
         }
         let last_err = Arc::new(Mutex::new(String::new()));
         let (dims_tx, dims_rx) = mpsc::channel::<OutFmt>();
+        // a mensagem não é a última do ffmpeg, por isso é anotada à parte
+        let empty_output = Arc::new(AtomicBool::new(false));
         if let Some(se) = stderr {
             let le = last_err.clone();
+            let empty = empty_output.clone();
             std::thread::spawn(move || {
                 let mut in_output = false;
                 let mut sent = false;
@@ -373,6 +466,9 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
                     let l = line.trim();
                     if l.is_empty() {
                         continue;
+                    }
+                    if l.contains("does not contain any stream") {
+                        empty.store(true, Ordering::Relaxed);
                     }
                     if l.contains("[error]") || l.contains("[fatal]") {
                         let msg = l.rsplit("] ").next().unwrap_or(l).trim().to_string();
@@ -417,8 +513,24 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
             let _ = c.kill();
             let _ = c.wait();
         }
+        done.store(true, Ordering::Relaxed);
         if sh.stop.load(Ordering::SeqCst) {
             return;
+        }
+        if tapped && got == 0 {
+            // sem imagem com a saída de som: se o problema foi a falta de
+            // áudio, repete já; senão, depois de duas falhas, desiste do som
+            std::thread::sleep(Duration::from_millis(50));
+            let no_audio = empty_output.load(Ordering::Relaxed);
+            tap_fails += 1;
+            if no_audio || tap_fails >= 2 {
+                sh.tap.failed.store(true, Ordering::Relaxed);
+            }
+            if no_audio {
+                continue;
+            }
+        } else if got > 0 {
+            tap_fails = 0;
         }
         if is_file {
             set_status(sh, Status::Ended, ctx);
@@ -511,7 +623,7 @@ impl Motion {
 
 fn publish(sh: &Shared, buf: &mut Vec<u8>, motion: &mut Motion, fpsc: &mut (Instant, u32), seq: u64, w: usize, h: usize) {
     let sens = f32::from_bits(sh.sens.load(Ordering::Relaxed));
-    let level = if sens > 0.0 && seq % 2 == 0 { motion.feed(buf, w, h, sens) } else { -1.0 };
+    let level = if sens > 0.0 && seq.is_multiple_of(2) { motion.feed(buf, w, h, sens) } else { -1.0 };
     let mut i = sh.inner.lock().unwrap();
     std::mem::swap(&mut i.buf, buf);
     i.w = w;
@@ -605,9 +717,10 @@ fn lerp3(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
 }
 
 /// Desenha uma cena sintética de rua, diferente por canal.
+#[allow(clippy::too_many_arguments)]
 fn demo_frame(buf: &mut [u8], w: usize, h: usize, ch: u8, t: f32, pan: f32, tilt: f32, zoom: f32) {
     let (wi, hi) = (w as i32, h as i32);
-    let night = ch % 4 == 0;
+    let night = ch.is_multiple_of(4);
     let (sky_top, sky_bot) = match ch % 4 {
         1 => ([70, 130, 200], [175, 205, 230]),
         2 => ([60, 70, 120], [240, 160, 110]),
@@ -645,7 +758,7 @@ fn demo_frame(buf: &mut [u8], w: usize, h: usize, ch: u8, t: f32, pan: f32, tilt
             while wy < horizon - 6 {
                 let mut wx = x0 + 3;
                 while wx < x1 - 4 {
-                    let lit = hash(k ^ (wx as u32).wrapping_mul(7) ^ (wy as u32).wrapping_mul(13)) % 3 == 0;
+                    let lit = hash(k ^ (wx as u32).wrapping_mul(7) ^ (wy as u32).wrapping_mul(13)).is_multiple_of(3);
                     let wc = if night && lit { [235, 205, 120] } else if lit { [200, 220, 235] } else { lerp3(col, [0, 0, 0], 0.3) };
                     cv.rect(wx, wy, wx + 3, wy + 4, wc);
                     wx += 7;
@@ -678,7 +791,7 @@ fn demo_frame(buf: &mut [u8], w: usize, h: usize, ch: u8, t: f32, pan: f32, tilt
         // carro
         let period = 7.0 + ch as f32;
         let p = ((t + ch as f32 * 2.3) % period) / period;
-        let dir = ch % 2 == 0;
+        let dir = ch.is_multiple_of(2);
         let cxp = if dir { 1.2 - p * 1.6 } else { -0.2 + p * 1.6 };
         let cx = sx(cxp);
         let cy = if dir { mid - 4 } else { road_bot - 6 };
@@ -696,7 +809,7 @@ fn demo_frame(buf: &mut [u8], w: usize, h: usize, ch: u8, t: f32, pan: f32, tilt
             cv.circle(hx, cy - car_h / 2, 3, [255, 240, 190]);
         }
         // pedestre
-        let pp = ((t * 0.08 + ch as f32 * 0.21) % 1.0) as f32;
+        let pp = (t * 0.08 + ch as f32 * 0.21) % 1.0;
         let px = sx(0.05 + pp * 0.9);
         let py = road_bot + (hi - road_bot) / 2;
         let step = ((t * 6.0).sin() * 3.0) as i32;
@@ -763,6 +876,8 @@ fn demo_loop(sh: &Arc<Shared>, spec: &Spec, ch: u8, ctx: &egui::Context) {
 
 // ---------------------------------------------------------------- gravação
 
+pub const RTSP_RECORD_INPUT: &[&str] = &["-rtsp_transport", "tcp", "-timeout", "6000000", "-i"];
+
 pub struct Recorder {
     child: Option<Child>,
     pub started: Instant,
@@ -770,18 +885,22 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn start(ffmpeg: &str, url: &str, dir: &Path, seg_min: u32) -> std::io::Result<Self> {
+        Self::start_with(ffmpeg, RTSP_RECORD_INPUT, url, dir, seg_min.max(1) * 60)
+    }
+
+    /// `input` = argumentos antes do endereço (terminando em `-i`).
+    pub fn start_with(ffmpeg: &str, input: &[&str], url: &str, dir: &Path, seg_secs: u32) -> std::io::Result<Self> {
         std::fs::create_dir_all(dir)?;
         let pattern = dir.join("%Y%m%d_%H%M%S.mkv");
         let mut cmd = Command::new(ffmpeg);
-        cmd.args([
-            "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-timeout", "6000000", "-i",
-        ])
+        cmd.args(["-hide_banner", "-loglevel", "error"])
+        .args(input)
         .arg(url)
         .args([
             "-map", "0:v", "-c:v", "copy", "-map", "0:a?", "-c:a", "aac", "-b:a", "64k", "-f", "segment",
             "-segment_time",
         ])
-        .arg((seg_min.max(1) * 60).to_string())
+        .arg(seg_secs.max(1).to_string())
         .args(["-segment_format", "matroska", "-reset_timestamps", "1", "-strftime", "1"])
         .arg(pattern)
         .stdin(Stdio::piped())
@@ -943,9 +1062,52 @@ mod tests {
         assert_eq!(i420_len(5, 3), 15 + 2 * 3 * 2);
     }
 
+    /// Vídeo e som por um só processo (usa o ffmpeg: `cargo test -- --ignored`).
+    #[test]
+    #[ignore]
+    fn video_e_som_no_mesmo_processo() {
+        for with_audio in [true, false] {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let mut cmd = Command::new("ffmpeg");
+            cmd.args(["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=10:duration=1"]);
+            if with_audio {
+                cmd.args(["-f", "lavfi", "-i", "sine=duration=1"]);
+            }
+            cmd.args(["-map", "0:v", "-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"]);
+            // no teste o áudio é a segunda entrada
+            let mut tail = Command::new("x");
+            tap_output_args(&mut tail, 48000, port);
+            cmd.args(tail.get_args().map(|a| if a == "0:a:0?" { "1:a:0?".into() } else { a.to_os_string() }).filter(|_| true));
+            let tap = Arc::new(AudioTap { rate: 48000, ..Default::default() });
+            let done = Arc::new(AtomicBool::new(false));
+            let t = {
+                let (tap, done) = (tap.clone(), done.clone());
+                std::thread::spawn(move || read_tap(listener, tap, done))
+            };
+            if !with_audio {
+                // sem a segunda entrada, mapeia a trilha de áudio inexistente
+                let args: Vec<_> = cmd.get_args().map(|a| if a == "1:a:0?" { "0:a:0?".into() } else { a.to_os_string() }).collect();
+                cmd = Command::new("ffmpeg");
+                cmd.args(args);
+            }
+            let out = cmd.output().unwrap();
+            done.store(true, Ordering::Relaxed);
+            t.join().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr).into_owned();
+            if with_audio {
+                assert_eq!(out.stdout.len(), 10 * i420_len(64, 48), "{err}");
+                assert!(tap.got.load(Ordering::Relaxed) && tap.take_peak() > 0.05, "{err}");
+            } else {
+                // é esta mensagem que faz o app repetir sem o áudio
+                assert!(err.contains("does not contain any stream"), "{err}");
+            }
+        }
+    }
+
     #[test]
     fn filtro_de_video() {
-        let mut s = Spec { source: Source::Demo { ch: 1 }, w: 0, h: 0, max_h: 0, fps_limit: 0, ffmpeg: String::new(), sens: 0.0 };
+        let mut s = Spec { source: Source::Demo { ch: 1 }, w: 0, h: 0, max_h: 0, fps_limit: 0, ffmpeg: String::new(), sens: 0.0, audio_rate: 0 };
         assert_eq!(vf(&s), None);
         s.max_h = 1080;
         s.fps_limit = 15;

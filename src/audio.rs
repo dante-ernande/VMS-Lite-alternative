@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
-use crate::video::{hidden, humanize};
+use crate::video::{hidden, humanize, AudioTap};
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum AudioStatus {
@@ -30,6 +30,8 @@ pub enum AudioStatus {
 pub enum AudioSource {
     Rtsp { url: String },
     File { path: PathBuf, offset: f64 },
+    /// Áudio que já vem pela conexão do vídeo.
+    Tap(Arc<AudioTap>),
 }
 
 pub struct AudioShared {
@@ -79,7 +81,28 @@ struct Ring {
     priming: bool,
 }
 
-pub fn start(ffmpeg: String, src: AudioSource, volume: f32, ctx: egui::Context) -> AudioHandle {
+/// Nomes das saídas de som disponíveis.
+pub fn output_devices() -> Vec<String> {
+    cpal::default_host().output_devices().map(|it| it.filter_map(|d| d.name().ok()).collect()).unwrap_or_default()
+}
+
+/// A saída escolhida (por nome) ou a padrão, se ela não existir mais.
+fn output_device(name: &str) -> Option<cpal::Device> {
+    let host = cpal::default_host();
+    if !name.is_empty() {
+        if let Some(d) = host.output_devices().ok().and_then(|mut it| it.find(|d| d.name().map(|n| n == name).unwrap_or(false))) {
+            return Some(d);
+        }
+    }
+    host.default_output_device()
+}
+
+/// Taxa de amostragem da saída (0 = não há saída de som).
+pub fn output_rate(name: &str) -> u32 {
+    output_device(name).and_then(|d| d.default_output_config().ok()).map(|c| c.sample_rate().0).unwrap_or(0)
+}
+
+pub fn start(ffmpeg: String, src: AudioSource, output: String, volume: f32, ctx: egui::Context) -> AudioHandle {
     let shared = Arc::new(AudioShared {
         status: Mutex::new(AudioStatus::Connecting),
         stop: AtomicBool::new(false),
@@ -90,7 +113,7 @@ pub fn start(ffmpeg: String, src: AudioSource, volume: f32, ctx: egui::Context) 
     let sh = shared.clone();
     std::thread::Builder::new()
         .name("audio".into())
-        .spawn(move || run(&sh, &ffmpeg, &src, &ctx))
+        .spawn(move || run(&sh, &ffmpeg, &src, &output, &ctx))
         .ok();
     AudioHandle { shared }
 }
@@ -114,10 +137,9 @@ fn sleep_unless_stopped(sh: &AudioShared, d: Duration) {
     }
 }
 
-/// Abre a saída de som padrão. O `cpal::Stream` precisa viver nesta thread.
-fn open_output(sh: &Arc<AudioShared>, ring: &Arc<Mutex<Ring>>) -> Result<(cpal::Stream, u32), String> {
-    let host = cpal::default_host();
-    let dev = host.default_output_device().ok_or("nenhuma saída de som encontrada")?;
+/// Abre a saída de som. O `cpal::Stream` precisa viver nesta thread.
+fn open_output(sh: &Arc<AudioShared>, ring: &Arc<Mutex<Ring>>, output: &str) -> Result<(cpal::Stream, u32), String> {
+    let dev = output_device(output).ok_or("nenhuma saída de som encontrada")?;
     let cfg = dev.default_output_config().map_err(|e| format!("saída de som: {e}"))?;
     let rate = cfg.sample_rate().0;
     let fmt = cfg.sample_format();
@@ -189,15 +211,85 @@ fn is_no_audio(err: &str) -> bool {
         || (l.contains("output file") && l.contains("empty"))
 }
 
-fn run(sh: &Arc<AudioShared>, ffmpeg: &str, src: &AudioSource, ctx: &egui::Context) {
+/// Passa o PCM recebido para o buffer da placa de som e mede o pico.
+struct Feeder {
+    max_q: usize,
+    keep_q: usize,
+    peak: f32,
+    peak_t: Instant,
+    carry: Vec<u8>,
+}
+
+impl Feeder {
+    fn new(rate: u32) -> Self {
+        Self {
+            max_q: rate as usize * 2 / 2,         // no máximo ~0,5 s de atraso
+            keep_q: rate as usize * 2 * 15 / 100, // volta para ~150 ms
+            peak: 0.0,
+            peak_t: Instant::now(),
+            carry: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, sh: &AudioShared, ring: &Mutex<Ring>, data: &[u8]) {
+        self.carry.extend_from_slice(data);
+        let whole = self.carry.len() / 4 * 4;
+        let vol = f32::from_bits(sh.volume.load(Ordering::Relaxed));
+        if let Ok(mut r) = ring.lock() {
+            for c in self.carry[..whole].chunks_exact(4) {
+                let s = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                self.peak = self.peak.max((s * vol).abs());
+                r.q.push_back(s);
+            }
+            if r.q.len() > self.max_q {
+                let drop_n = (r.q.len() - self.keep_q) / 2 * 2;
+                r.q.drain(..drop_n);
+            }
+        }
+        self.carry.drain(..whole);
+        if self.peak_t.elapsed() >= Duration::from_millis(80) {
+            let old = f32::from_bits(sh.level.load(Ordering::Relaxed));
+            let v = if self.peak > old { self.peak } else { old * 0.6 + self.peak * 0.4 };
+            sh.level.store(v.min(1.0).to_bits(), Ordering::Relaxed);
+            self.peak = 0.0;
+            self.peak_t = Instant::now();
+        }
+    }
+}
+
+/// Toca o áudio que chega pela conexão do vídeo.
+fn run_tap(sh: &Arc<AudioShared>, tap: &AudioTap, ring: &Mutex<Ring>, rate: u32, ctx: &egui::Context) {
+    let (tx, rx) = std::sync::mpsc::sync_channel(32);
+    if let Ok(mut s) = tap.sink.lock() {
+        *s = Some(tx);
+    }
+    let mut feeder = Feeder::new(rate);
+    while !sh.stop.load(Ordering::SeqCst) {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(data) => {
+                set_status(sh, AudioStatus::Playing, ctx);
+                feeder.push(sh, ring, &data);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            // outro tocador assumiu este fluxo
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+fn run(sh: &Arc<AudioShared>, ffmpeg: &str, src: &AudioSource, output: &str, ctx: &egui::Context) {
     let ring = Arc::new(Mutex::new(Ring { q: VecDeque::new(), priming: true }));
-    let (_stream, rate) = match open_output(sh, &ring) {
+    let (_stream, rate) = match open_output(sh, &ring, output) {
         Ok(x) => x,
         Err(e) => {
             set_status(sh, AudioStatus::Error(e), ctx);
             return;
         }
     };
+    if let AudioSource::Tap(tap) = src {
+        run_tap(sh, tap, &ring, rate, ctx);
+        return;
+    }
     let is_file = matches!(src, AudioSource::File { .. });
     let mut backoff = 2u64;
     let mut no_audio_hits = 0;
@@ -220,6 +312,7 @@ fn run(sh: &Arc<AudioShared>, ffmpeg: &str, src: &AudioSource, ctx: &egui::Conte
                 cmd.args(["-ss", &format!("{:.2}", offset.max(0.0)), "-readrate", "1"]);
                 cmd.arg("-i").arg(path);
             }
+            AudioSource::Tap(_) => return,
         }
         cmd.args(["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "2", "-ar"])
             .arg(rate.to_string())
@@ -270,11 +363,7 @@ fn run(sh: &Arc<AudioShared>, ffmpeg: &str, src: &AudioSource, ctx: &egui::Conte
         let mut got = 0usize;
         if let Some(mut out) = stdout {
             let mut buf = vec![0u8; 4096 * 4];
-            let max_q = rate as usize * 2 / 2; // no máximo ~0,5 s de atraso
-            let keep_q = rate as usize * 2 * 15 / 100; // volta para ~150 ms
-            let mut peak = 0f32;
-            let mut peak_t = Instant::now();
-            let mut carry: Vec<u8> = Vec::new();
+            let mut feeder = Feeder::new(rate);
             loop {
                 if sh.stop.load(Ordering::Relaxed) {
                     break;
@@ -287,28 +376,7 @@ fn run(sh: &Arc<AudioShared>, ffmpeg: &str, src: &AudioSource, ctx: &egui::Conte
                     set_status(sh, AudioStatus::Playing, ctx);
                 }
                 got += n;
-                carry.extend_from_slice(&buf[..n]);
-                let whole = carry.len() / 4 * 4;
-                let vol = f32::from_bits(sh.volume.load(Ordering::Relaxed));
-                if let Ok(mut r) = ring.lock() {
-                    for c in carry[..whole].chunks_exact(4) {
-                        let s = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
-                        peak = peak.max((s * vol).abs());
-                        r.q.push_back(s);
-                    }
-                    if r.q.len() > max_q {
-                        let drop_n = (r.q.len() - keep_q) / 2 * 2;
-                        r.q.drain(..drop_n);
-                    }
-                }
-                carry.drain(..whole);
-                if peak_t.elapsed() >= Duration::from_millis(80) {
-                    let old = f32::from_bits(sh.level.load(Ordering::Relaxed));
-                    let v = if peak > old { peak } else { old * 0.6 + peak * 0.4 };
-                    sh.level.store(v.min(1.0).to_bits(), Ordering::Relaxed);
-                    peak = 0.0;
-                    peak_t = Instant::now();
-                }
+                feeder.push(sh, &ring, &buf[..n]);
             }
         }
         if let Some(mut c) = sh.child.lock().unwrap().take() {

@@ -407,6 +407,9 @@ pub fn devices(app: &mut App, ctx: &egui::Context) {
                                 trf("{}:{} · {} canal(is) · grupo {}", &[&d.host, &d.rtsp_port, &d.channels, &d.group])
                             };
                             ui.label(RichText::new(addr).color(p.dim).size(12.5));
+                            if let Some(w) = crate::security::weak_password(d) {
+                                ui.label(RichText::new(format!("⚠ {}", tr(w))).color(p.warn).size(12.0));
+                            }
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui.button("🗑").on_hover_text(tr("Remover")).clicked() {
@@ -508,6 +511,9 @@ fn device_form(app: &mut App, ui: &mut Ui) {
                     app.form_show_pass = !app.form_show_pass;
                 }
             });
+            if let Some(w) = crate::security::weak_password(&d) {
+                ui.label(RichText::new(format!("⚠ {}", tr(w))).color(p.warn).size(12.0));
+            }
             ui.add_space(4.0);
             field(ui, "Marca / modelo de endereço");
             let cur = RTSP_PRESETS.iter().find(|x| x.1 == d.path_template).map(|x| x.0).unwrap_or(tr("Personalizado"));
@@ -566,6 +572,14 @@ fn device_form(app: &mut App, ui: &mut Ui) {
                     }
                 });
             });
+        if d.kind == DeviceKind::Rtsp {
+            let mut all = (1..=n).all(|ch| d.chan(ch).scheduled);
+            if ui.checkbox(&mut all, tr("Gravar nos horários da agenda (definida em Configurações)")).changed() {
+                for ch in 1..=n {
+                    d.chan_mut(ch).scheduled = all;
+                }
+            }
+        }
         d.chans.truncate(n as usize);
         while d.chans.last().map(|c| *c == crate::config::ChanCfg::default()).unwrap_or(false) {
             d.chans.pop();
@@ -658,7 +672,7 @@ pub fn events(app: &mut App, ctx: &egui::Context) {
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let kinds = [None, Some(EvKind::Motion), Some(EvKind::Connection), Some(EvKind::Record), Some(EvKind::Snapshot), Some(EvKind::Ptz), Some(EvKind::System)];
+            let kinds = [None, Some(EvKind::Motion), Some(EvKind::Connection), Some(EvKind::Record), Some(EvKind::Snapshot), Some(EvKind::Noise), Some(EvKind::Ptz), Some(EvKind::System)];
             for k in kinds {
                 let label = k.map(|k| k.label()).unwrap_or(tr("Todos"));
                 let n = app.events.iter().filter(|e| k.map(|k| e.kind == k).unwrap_or(true)).count();
@@ -726,12 +740,67 @@ pub fn events(app: &mut App, ctx: &egui::Context) {
 
 // ================================================================== configurações
 
+/// Agenda, limite de disco e espaço usado por câmera.
+fn storage_settings(app: &mut App, ui: &mut Ui) {
+    let p = app.pal;
+    section_title(ui, &p, tr("Agenda de gravação"));
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        for (i, d) in ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].iter().enumerate() {
+            ui.toggle_value(&mut app.cfg.schedule.days[i], tr(d));
+        }
+    });
+    ui.horizontal(|ui| {
+        let time = |ui: &mut Ui, v: &mut u16| {
+            let drag = egui::DragValue::new(v)
+                .range(0..=1439)
+                .speed(5)
+                .custom_formatter(|m, _| format!("{:02}:{:02}", m as u32 / 60, m as u32 % 60))
+                .custom_parser(|s| {
+                    let (h, m) = s.split_once(':').unwrap_or((s, "0"));
+                    Some((h.trim().parse::<u32>().ok()? * 60 + m.trim().parse::<u32>().ok()?) as f64)
+                });
+            ui.add(drag);
+        };
+        ui.label(tr("Das"));
+        time(ui, &mut app.cfg.schedule.from);
+        ui.label(tr("às"));
+        time(ui, &mut app.cfg.schedule.to);
+    });
+    ui.label(RichText::new(tr("Marque as câmeras no cadastro de cada dispositivo. Início igual ao fim = dia inteiro.")).size(12.0).color(p.dim));
+    ui.add_space(10.0);
+    section_title(ui, &p, tr("Espaço em disco"));
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(tr("Apagar gravações com mais de"));
+        ui.add(egui::DragValue::new(&mut app.cfg.max_days).range(0..=3650).suffix(format!(" {}", tr("dias"))));
+    });
+    ui.horizontal(|ui| {
+        ui.label(tr("Tamanho máximo das gravações"));
+        ui.add(egui::DragValue::new(&mut app.cfg.max_gb).range(0..=100_000).suffix(" GB"));
+    });
+    ui.label(RichText::new(tr("0 = sem limite. As mais antigas são apagadas de forma definitiva.")).size(12.0).color(p.dim));
+    let total: u64 = app.disk_usage.values().sum();
+    ui.horizontal(|ui| {
+        ui.label(trf("Em uso: {}", &[&crate::storage::human_size(total)]));
+        if ui.small_button("⟳").clicked() {
+            app.storage_next = Instant::now();
+        }
+    });
+    for c in app.cfg.all_channels() {
+        if let Some(b) = app.disk_usage.get(&format!("cam{}_{}", c.device, c.ch)) {
+            ui.label(RichText::new(format!("{}: {}", app.cfg.channel_name(c), crate::storage::human_size(*b))).size(12.0).color(p.dim));
+        }
+    }
+}
+
 pub fn settings(app: &mut App, ctx: &egui::Context) {
     let p = app.pal;
     egui::CentralPanel::default().frame(page_frame(app)).show(ctx, |ui| {
         ui.label(RichText::new(tr("Configurações")).font(semi(22.0)));
         ui.add_space(12.0);
-        let before = serde_json::to_string(&app.cfg).unwrap_or_default();
+        // (comparar os campos: as senhas cifradas mudam a cada serialização)
+        let before = app.cfg.clone();
         egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
             let full = ui.available_width();
             let col_w = ((full - 16.0) / 2.0).max(360.0);
@@ -819,6 +888,34 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                                 app.cfg.audio_volume = v / 100.0;
                             }
                         });
+                        let outputs = app.audio_outputs.get_or_insert_with(crate::audio::output_devices).clone();
+                        ui.horizontal(|ui| {
+                            ui.label(tr("Saída de som"));
+                            let def = tr("Padrão do Windows");
+                            let cur = if app.cfg.audio_device.is_empty() { def.to_string() } else { app.cfg.audio_device.clone() };
+                            egui::ComboBox::from_id_salt("audio_out").width(220.0).selected_text(cur).show_ui(ui, |ui| {
+                                ui.selectable_value(&mut app.cfg.audio_device, String::new(), def);
+                                for o in &outputs {
+                                    ui.selectable_value(&mut app.cfg.audio_device, o.clone(), o);
+                                }
+                            });
+                            if ui.button("⟳").clicked() {
+                                app.audio_outputs = None;
+                            }
+                        });
+                        ui.checkbox(&mut app.cfg.shared_audio, tr("Trazer vídeo e som pela mesma conexão (recomendado)"));
+                        ui.add_enabled_ui(app.cfg.shared_audio, |ui| {
+                            ui.checkbox(&mut app.cfg.noise_alert, tr("Avisar quando houver barulho alto nas câmeras abertas"));
+                            ui.add_enabled_ui(app.cfg.noise_alert, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(tr("Disparar acima de"));
+                                    let mut v = app.cfg.noise_threshold * 100.0;
+                                    if ui.add(egui::Slider::new(&mut v, 5.0..=100.0).suffix("%").integer()).changed() {
+                                        app.cfg.noise_threshold = v / 100.0;
+                                    }
+                                });
+                            });
+                        });
                         ui.label(
                             RichText::new(tr("Só uma câmera toca por vez. No Ao vivo use o ícone 🔊 da tela, o botão Som ou a tecla M."))
                                 .size(12.0)
@@ -841,6 +938,16 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                                 ui.label(tr("Gravar por"));
                                 ui.add(egui::DragValue::new(&mut app.cfg.motion_record_secs).range(5..=600).suffix(" s"));
                                 ui.label(tr("após o último movimento"));
+                            });
+                            ui.add_enabled_ui(app.cfg.motion_record, |ui| {
+                                ui.checkbox(&mut app.cfg.motion_in_schedule, tr("Só nos horários da agenda"));
+                                ui.horizontal(|ui| {
+                                    ui.label(tr("Guardar antes do movimento"));
+                                    ui.add(egui::DragValue::new(&mut app.cfg.prerecord_secs).range(0..=30).suffix(" s"));
+                                });
+                                if app.cfg.prerecord_secs > 0 {
+                                    ui.label(RichText::new(tr("A pré-gravação usa uma conexão contínua a mais por câmera aberta.")).size(12.0).color(p.dim));
+                                }
                             });
                         });
                     });
@@ -877,6 +984,18 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                             ui.add(egui::DragValue::new(&mut app.cfg.segment_minutes).range(1..=120).suffix(" min"));
                         });
                         ui.label(RichText::new(tr("A gravação copia o vídeo da câmera sem recomprimir — quase não usa processador.")).size(12.0).color(p.dim));
+                    });
+                    ui.add_space(12.0);
+                    card(&p).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        storage_settings(app, ui);
+                    });
+                    ui.add_space(12.0);
+                    card(&p).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        section_title(ui, &p, tr("Segurança"));
+                        ui.add_space(4.0);
+                        crate::lock::settings(app, ui);
                     });
                     ui.add_space(12.0);
                     card(&p).show(ui, |ui| {
@@ -927,10 +1046,13 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                 });
             });
         });
-        let after = serde_json::to_string(&app.cfg).unwrap_or_default();
-        if before != after {
+        if before != app.cfg {
             app.mark_dirty();
+            // dá tempo de terminar de digitar antes de apagar qualquer coisa
+            let limits = |c: &crate::config::Config| (c.max_days, c.max_gb, c.record_dir.clone());
+            if limits(&before) != limits(&app.cfg) {
+                app.storage_next = Instant::now() + Duration::from_secs(60);
+            }
         }
     });
-    let _ = Instant::now();
 }

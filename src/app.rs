@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -33,6 +34,7 @@ pub enum EvKind {
     Snapshot,
     Ptz,
     System,
+    Noise,
 }
 
 impl EvKind {
@@ -43,6 +45,7 @@ impl EvKind {
             EvKind::Record => crate::i18n::tr("Gravação"),
             EvKind::Snapshot => crate::i18n::tr("Foto"),
             EvKind::Ptz => "PTZ",
+            EvKind::Noise => crate::i18n::tr("Barulho"),
             EvKind::System => crate::i18n::tr("Sistema"),
         }
     }
@@ -54,6 +57,7 @@ impl EvKind {
             EvKind::Snapshot => p.ok,
             EvKind::Ptz => Color32::from_rgb(170, 130, 255),
             EvKind::System => p.dim,
+            EvKind::Noise => Color32::from_rgb(255, 120, 190),
         }
     }
 }
@@ -156,6 +160,7 @@ pub enum Bg {
     Snapshot(Result<PathBuf, String>, String),
     Duration(PathBuf, Option<f64>),
     FfmpegCheck(Result<String, String>),
+    Storage(crate::storage::Report),
 }
 
 pub struct App {
@@ -231,6 +236,23 @@ pub struct App {
     /// Iniciado com --minimized (início com o Windows): vai para a bandeja.
     pub start_in_tray: bool,
     pub tray_hint_shown: bool,
+    /// Senha digitada nesta sessão: libera o app / Dispositivos e Configurações.
+    pub unlocked: bool,
+    pub admin_unlocked: bool,
+    pub lock_input: String,
+    pub lock_new: String,
+    pub lock_error: bool,
+    /// Buffers de pré-gravação (câmeras aguardando movimento).
+    pub prebufs: HashMap<ChannelRef, crate::storage::PreBuffer>,
+    /// Próxima passada do limite de disco / medição de uso.
+    pub storage_next: Instant,
+    pub storage_busy: bool,
+    pub disk_usage: std::collections::BTreeMap<String, u64>,
+    pub noise_last: HashMap<ChannelRef, Instant>,
+    /// Saídas de som (listadas ao abrir as Configurações).
+    pub audio_outputs: Option<Vec<String>>,
+    /// Taxa da saída de som escolhida: (nome, taxa).
+    pub out_rate: (String, u32),
 }
 
 #[derive(Default)]
@@ -414,6 +436,18 @@ impl App {
             tray: None,
             start_in_tray: false,
             tray_hint_shown: false,
+            unlocked: false,
+            admin_unlocked: false,
+            lock_input: String::new(),
+            lock_new: String::new(),
+            lock_error: false,
+            prebufs: HashMap::new(),
+            storage_next: now + Duration::from_secs(30),
+            storage_busy: false,
+            disk_usage: Default::default(),
+            noise_last: HashMap::new(),
+            audio_outputs: None,
+            out_rate: (cfg.audio_device.clone(), audio::output_rate(&cfg.audio_device)),
             cfg,
         };
         app.cfg.normalize();
@@ -449,8 +483,19 @@ impl App {
             app.start_in_tray = minimized;
             // a configuração segue o que está de fato no registro do Windows
             app.cfg.autostart = crate::tray::autostart_enabled();
+            // regrava logo: cifra as senhas salvas por versões anteriores
+            app.dirty = true;
         }
         app.log(EvKind::System, None, tr("VMS Lite iniciado"));
+        let weak: Vec<(String, &str)> = app
+            .cfg
+            .devices
+            .iter()
+            .filter_map(|d| crate::security::weak_password(d).map(|w| (d.name.clone(), w)))
+            .collect();
+        for (name, why) in weak {
+            app.log(EvKind::System, None, format!("{name}: {}", tr(why)));
+        }
         app.unseen_events = 0;
         app
     }
@@ -657,6 +702,7 @@ impl App {
                         fps_limit: if main { 25 } else { self.cfg.grid_fps },
                         ffmpeg: String::new(),
                         sens,
+                        audio_rate: 0,
                     },
                 )
             }
@@ -665,8 +711,9 @@ impl App {
                 // fluxo principal: resolução nativa (ou o limite escolhido);
                 // fluxo secundário: já é pequeno, decodifica como vem
                 let (max_h, fps) = if main { (cap, 0) } else { (0, self.cfg.grid_fps) };
+                let audio_rate = if self.cfg.shared_audio { self.out_rate.1 } else { 0 };
                 (
-                    format!("{url}|{max_h}|{fps}|{}|{}", self.cfg.hwaccel, self.cfg.ffmpeg),
+                    format!("{url}|{max_h}|{fps}|{}|{}|{audio_rate}", self.cfg.hwaccel, self.cfg.ffmpeg),
                     Spec {
                         source: Source::Rtsp { url, hwaccel: self.cfg.hwaccel },
                         w: 0,
@@ -675,6 +722,7 @@ impl App {
                         fps_limit: fps,
                         ffmpeg: self.cfg.ffmpeg.clone(),
                         sens,
+                        audio_rate,
                     },
                 )
             }
@@ -755,11 +803,10 @@ impl App {
     pub fn cam_stream_key(&self, c: ChannelRef) -> Option<&String> {
         let mut best: Option<&String> = None;
         for (k, s) in &self.streams {
-            if s.cam == c {
-                if best.is_none() || s.main {
+            if s.cam == c
+                && (best.is_none() || s.main) {
                     best = Some(k);
                 }
-            }
         }
         best
     }
@@ -833,27 +880,142 @@ impl App {
                 self.motion_last.insert(c, Instant::now());
                 self.log(EvKind::Motion, Some(c), crate::i18n::tr("Movimento detectado"));
             }
-            if self.cfg.motion_record {
-                if let Some(d) = self.cfg.device(c.device) {
-                    if d.kind == DeviceKind::Rtsp {
-                        let until = Instant::now() + Duration::from_secs(self.cfg.motion_record_secs.max(5) as u64);
-                        self.auto_rec.insert(c, until);
-                    }
-                }
+            self.trigger_record(c);
+        }
+        self.watch_noise();
+    }
+
+    /// Movimento ou barulho: grava por alguns segundos, se configurado.
+    fn trigger_record(&mut self, c: ChannelRef) {
+        if !self.cfg.motion_record || (self.cfg.motion_in_schedule && !self.cfg.schedule.active(Local::now().naive_local())) {
+            return;
+        }
+        if self.cfg.device(c.device).map(|d| d.kind == DeviceKind::Rtsp).unwrap_or(false) {
+            let until = Instant::now() + Duration::from_secs(self.cfg.motion_record_secs.max(5) as u64);
+            self.auto_rec.insert(c, until);
+        }
+    }
+
+    /// Som alto nas câmeras abertas (precisa do som na mesma conexão).
+    fn watch_noise(&mut self) {
+        // lê sempre, para não sobrar um pico antigo ao ligar o aviso
+        let peaks: Vec<(ChannelRef, f32)> = self.streams.values().map(|s| (s.cam, s.handle.shared.tap.take_peak())).collect();
+        if !self.cfg.noise_alert {
+            return;
+        }
+        let loud: HashSet<ChannelRef> = peaks.into_iter().filter(|(_, v)| *v >= self.cfg.noise_threshold).map(|(c, _)| c).collect();
+        for c in loud {
+            if self.noise_last.get(&c).map(|t| t.elapsed() > Duration::from_secs(20)).unwrap_or(true) {
+                self.noise_last.insert(c, Instant::now());
+                self.log(EvKind::Noise, Some(c), tr("Barulho alto detectado"));
+                let name = self.cfg.channel_name(c);
+                self.toast(format!("{name}: {}", tr("Barulho alto detectado")));
             }
+            self.trigger_record(c);
         }
     }
 
     // ------------------------------------------------------------ gravação
 
     pub fn is_recording(&self, c: ChannelRef) -> bool {
-        self.recorders.contains_key(&c)
+        self.recorders.contains_key(&c) || self.prebufs.get(&c).map(|b| b.saving()).unwrap_or(false)
+    }
+
+    pub fn recording_count(&self) -> usize {
+        self.recorders.len() + self.prebufs.values().filter(|b| b.saving()).count()
+    }
+
+    /// A agenda manda gravar este canal agora.
+    fn scheduled_now(&self, c: ChannelRef) -> bool {
+        self.cfg.chan(c).scheduled && self.cfg.schedule.active(Local::now().naive_local())
+    }
+
+    /// Mantém os buffers de pré-gravação e devolve as câmeras atendidas por eles.
+    fn manage_prebufs(&mut self) -> HashSet<ChannelRef> {
+        let now = Instant::now();
+        let pre = self.cfg.prerecord_secs;
+        let enabled = pre > 0
+            && self.cfg.motion_record
+            && (!self.cfg.motion_in_schedule || self.cfg.schedule.active(Local::now().naive_local()));
+        // só câmeras abertas detectam movimento
+        let armed: HashSet<ChannelRef> = if enabled {
+            self.streams
+                .values()
+                .map(|s| s.cam)
+                .filter(|c| !self.manual_rec.contains(c) && !self.scheduled_now(*c))
+                .filter(|c| self.cfg.device(c.device).map(|d| d.kind == DeviceKind::Rtsp).unwrap_or(false))
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        let off: Vec<ChannelRef> = self.prebufs.keys().filter(|c| !armed.contains(c)).copied().collect();
+        for c in off {
+            if let Some(b) = self.prebufs.remove(&c) {
+                std::thread::spawn(move || b.finish());
+            }
+        }
+        for &c in &armed {
+            if self.prebufs.get_mut(&c).map(|b| !b.rec.alive()).unwrap_or(false) {
+                if let Some(b) = self.prebufs.remove(&c) {
+                    std::thread::spawn(move || b.finish());
+                }
+                self.rec_retry.insert(c, now + Duration::from_secs(10));
+            }
+            if !self.prebufs.contains_key(&c) {
+                if self.rec_retry.get(&c).map(|t| *t > now).unwrap_or(false) {
+                    continue;
+                }
+                let Some(url) = self.cfg.device(c.device).map(|d| d.rtsp_url(c.ch, true)) else { continue };
+                match crate::storage::PreBuffer::start(&self.cfg.ffmpeg, video::RTSP_RECORD_INPUT, &url, &self.cfg.cam_dir(c)) {
+                    Ok(b) => {
+                        self.prebufs.insert(c, b);
+                    }
+                    Err(e) => {
+                        self.rec_retry.insert(c, now + Duration::from_secs(15));
+                        self.log(EvKind::Record, Some(c), crate::i18n::trf("Não foi possível gravar: {}", &[&e]));
+                        continue;
+                    }
+                }
+            }
+            let motion = self.auto_rec.contains_key(&c);
+            let max = self.cfg.segment_minutes.max(1) * 60;
+            let Some(b) = self.prebufs.get_mut(&c) else { continue };
+            let was = b.saving();
+            if let Some(files) = b.tick(Local::now().naive_local(), motion, pre, max) {
+                b.join_in_background(files);
+            }
+            let is = b.saving();
+            if !was && is {
+                self.log(EvKind::Record, Some(c), tr("Gravação por movimento iniciada"));
+            } else if was && !is {
+                self.log(EvKind::Record, Some(c), tr("Gravação por movimento salva"));
+            }
+        }
+        armed
+    }
+
+    /// Limite de disco e medição do espaço, em segundo plano.
+    fn manage_storage(&mut self) {
+        if self.storage_busy || !self.saving_allowed() || Instant::now() < self.storage_next {
+            return;
+        }
+        self.storage_busy = true;
+        self.storage_next = Instant::now() + Duration::from_secs(300);
+        let (dir, days, gb) = (self.cfg.record_dir.clone(), self.cfg.max_days, self.cfg.max_gb);
+        let tx = self.bg_tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Bg::Storage(crate::storage::maintain(&dir, days, gb)));
+        });
     }
 
     pub fn toggle_record(&mut self, c: ChannelRef) {
         let Some(d) = self.cfg.device(c.device) else { return };
         if d.kind == DeviceKind::Demo {
             self.toast(tr("Gravação disponível só em câmeras reais"));
+            return;
+        }
+        if self.scheduled_now(c) {
+            self.toast(tr("Gravando pela agenda — desative no cadastro da câmera"));
             return;
         }
         if self.manual_rec.remove(&c) {
@@ -872,7 +1034,13 @@ impl App {
         self.rec_check = Instant::now();
         let now = Instant::now();
         self.auto_rec.retain(|_, t| *t > now);
-        let wanted: HashSet<ChannelRef> = self.manual_rec.iter().chain(self.auto_rec.keys()).copied().collect();
+        let buffered = self.manage_prebufs();
+        let mut wanted: HashSet<ChannelRef> = self.manual_rec.iter().copied().collect();
+        wanted.extend(self.cfg.all_channels().into_iter().filter(|c| {
+            self.scheduled_now(*c) && self.cfg.device(c.device).map(|d| d.kind == DeviceKind::Rtsp).unwrap_or(false)
+        }));
+        // com pré-gravação, o movimento é atendido pelo buffer
+        wanted.extend(self.auto_rec.keys().filter(|c| !buffered.contains(c)).copied());
         let stop: Vec<ChannelRef> = self.recorders.keys().filter(|c| !wanted.contains(c)).copied().collect();
         for c in stop {
             if let Some(r) = self.recorders.remove(&c) {
@@ -899,7 +1067,13 @@ impl App {
             match Recorder::start(&self.cfg.ffmpeg, &url, &dir, self.cfg.segment_minutes) {
                 Ok(r) => {
                     self.recorders.insert(c, r);
-                    let why = if self.manual_rec.contains(&c) { crate::i18n::tr("Gravação iniciada") } else { crate::i18n::tr("Gravação por movimento iniciada") };
+                    let why = if self.manual_rec.contains(&c) {
+                        tr("Gravação iniciada")
+                    } else if self.scheduled_now(c) {
+                        tr("Gravação agendada iniciada")
+                    } else {
+                        tr("Gravação por movimento iniciada")
+                    };
                     self.log(EvKind::Record, Some(c), why);
                 }
                 Err(e) => {
@@ -1003,6 +1177,9 @@ impl App {
         if ctx.input(|i| i.viewport().close_requested()) && self.cfg.tray && !quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             tray.hide();
+            self.unlocked = false;
+            self.admin_unlocked = false;
+            self.lock_input.clear();
             if !self.tray_hint_shown {
                 self.tray_hint_shown = true;
                 self.log(EvKind::System, None, crate::i18n::tr("Janela fechada: o VMS Lite continua na bandeja (clique no ícone para abrir; Sair no menu dele)"));
@@ -1108,29 +1285,52 @@ impl App {
         }
         // na Reprodução o som ao vivo fica em pausa
         let want = if self.tab == Tab::Playback { None } else { self.audio_want };
-        // o som vem do fluxo secundário (mais leve); se ele não tiver
-        // áudio, tenta o principal
-        let target = want.and_then(|c| self.cfg.device(c.device).map(|d| (c, d.rtsp_url(c.ch, false), d.rtsp_url(c.ch, true))));
-        let same = match (&self.live_audio, &target) {
-            (Some(a), Some((c, sub, main))) => a.cam == *c && (a.url == *sub || a.url == *main),
-            (None, None) => true,
-            _ => false,
-        };
-        let fallback = match (&self.live_audio, &target) {
-            (Some(a), Some((_, _, main))) if same && !a.main && a.handle.shared.status() == AudioStatus::NoAudio => Some(main.clone()),
-            _ => None,
-        };
-        let start = |url: String, main: bool, cam: ChannelRef| {
-            let src = AudioSource::Rtsp { url: url.clone() };
-            let handle = audio::start(self.cfg.ffmpeg.clone(), src, self.cfg.audio_volume, ctx.clone());
+        // 1º: o áudio que já vem na conexão do vídeo; senão uma conexão só
+        // de áudio (fluxo secundário e, se não tiver som, o principal)
+        let (mut tap, mut waiting) = (None, false);
+        if let Some(c) = want {
+            for s in self.streams.values().filter(|s| s.cam == c) {
+                let t = &s.handle.shared.tap;
+                if t.rate == 0 || t.failed.load(Ordering::Relaxed) {
+                    continue;
+                }
+                if t.got.load(Ordering::Relaxed) {
+                    // prefere o que já está tocando
+                    let key = format!("tap:{:p}", Arc::as_ptr(t));
+                    let current = self.live_audio.as_ref().map(|a| a.url == key).unwrap_or(false);
+                    if current || tap.is_none() {
+                        tap = Some((key, t.clone()));
+                    }
+                } else if s.last_status == Status::Connecting {
+                    waiting = true;
+                }
+            }
+        }
+        let output = self.cfg.audio_device.clone();
+        let volume = self.cfg.audio_volume;
+        let ffmpeg = self.cfg.ffmpeg.clone();
+        let start = |src: AudioSource, url: String, main: bool, cam: ChannelRef| {
+            let handle = audio::start(ffmpeg.clone(), src, output.clone(), volume, ctx.clone());
             LiveAudio { cam, url, main, handle }
         };
-        if !same {
-            let next = target.map(|(cam, sub, _)| start(sub, false, cam));
-            self.live_audio = next;
-        } else if let (Some(main), Some(cam)) = (fallback, want) {
-            let next = start(main, true, cam);
-            self.live_audio = Some(next);
+        let rtsp = |url: String, main: bool, cam: ChannelRef| start(AudioSource::Rtsp { url: url.clone() }, url, main, cam);
+        let urls = want.and_then(|c| self.cfg.device(c.device).map(|d| (c, d.rtsp_url(c.ch, false), d.rtsp_url(c.ch, true))));
+        if let (Some((key, t)), Some(cam)) = (tap, want) {
+            if !self.live_audio.as_ref().map(|a| a.cam == cam && a.url == key).unwrap_or(false) {
+                self.live_audio = None;
+                self.live_audio = Some(start(AudioSource::Tap(t), key, true, cam));
+            }
+        } else if let Some((cam, sub, main)) = urls.filter(|_| !waiting) {
+            match &self.live_audio {
+                Some(a) if a.cam == cam && (a.url == sub || a.url == main) => {
+                    if !a.main && a.handle.shared.status() == AudioStatus::NoAudio {
+                        self.live_audio = Some(rtsp(main, true, cam));
+                    }
+                }
+                _ => self.live_audio = Some(rtsp(sub, false, cam)),
+            }
+        } else {
+            self.live_audio = None;
         }
         let vol = self.cfg.audio_volume;
         if let Some(a) = &self.live_audio {
@@ -1205,6 +1405,7 @@ impl App {
             fps_limit: 0,
             ffmpeg: self.cfg.ffmpeg.clone(),
             sens: 0.0,
+            audio_rate: 0,
         };
         self.player.audio = None;
         let h = video::start(spec, ctx.clone());
@@ -1212,7 +1413,7 @@ impl App {
         self.player.handle = Some(h);
         if self.cfg.audio_playback && (self.player.speed - 1.0).abs() < 0.01 {
             let src = AudioSource::File { path, offset };
-            self.player.audio = Some(audio::start(self.cfg.ffmpeg.clone(), src, self.cfg.audio_volume, ctx.clone()));
+            self.player.audio = Some(audio::start(self.cfg.ffmpeg.clone(), src, self.cfg.audio_device.clone(), self.cfg.audio_volume, ctx.clone()));
         }
         self.player.cur = Some(idx);
         self.player.base = offset;
@@ -1333,6 +1534,17 @@ impl App {
                     }
                 }
                 Bg::FfmpegCheck(r) => self.ffmpeg_info = Some(r),
+                Bg::Storage(r) => {
+                    self.storage_busy = false;
+                    self.disk_usage = r.usage;
+                    if r.removed > 0 {
+                        let msg = crate::i18n::trf(
+                            "Limite de disco: {} gravação(ões) antiga(s) apagada(s), {} liberados",
+                            &[&r.removed, &crate::storage::human_size(r.freed)],
+                        );
+                        self.log(EvKind::Record, None, msg);
+                    }
+                }
             }
         }
         while let Ok(m) = self.ptz_rx.try_recv() {
@@ -1430,6 +1642,45 @@ impl App {
     }
 }
 
+impl App {
+    /// Atalhos, barra, página atual e janelas.
+    fn interface(&mut self, ctx: &egui::Context) {
+        // atalhos
+        let (f11, esc, f1) = ctx.input(|i| (i.key_pressed(egui::Key::F11), i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::F1)));
+        if f1 {
+            self.show_help = !self.show_help;
+        }
+        if f11 {
+            self.immersive = !self.immersive;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.immersive));
+        }
+        if esc {
+            if self.immersive {
+                self.immersive = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            } else if self.maximized.is_some() {
+                self.maximized = None;
+            }
+        }
+
+        crate::live::top_bar(self, ctx);
+        match self.tab {
+            Tab::Live => crate::live::page(self, ctx),
+            Tab::Playback => crate::pages::playback(self, ctx),
+            Tab::Devices | Tab::Settings if !self.cfg.lock_hash.is_empty() && !self.admin_unlocked => {
+                crate::lock::screen(self, ctx, true)
+            }
+            Tab::Devices => crate::pages::devices(self, ctx),
+            Tab::Events => crate::pages::events(self, ctx),
+            Tab::Settings => crate::pages::settings(self, ctx),
+        }
+        crate::panels::popout_windows(self, ctx);
+        crate::panels::perf_window(self, ctx);
+        crate::panels::help_window(self, ctx);
+        crate::live::toast_overlay(self, ctx);
+    }
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frame += 1;
@@ -1458,38 +1709,22 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_secs(secs) - self.tour_last.elapsed().min(Duration::from_secs(secs)));
         }
 
-        // atalhos
         crate::i18n::set(&self.cfg.lang);
         self.tray_tick(ctx);
-        let (f11, esc, f1) = ctx.input(|i| (i.key_pressed(egui::Key::F11), i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::F1)));
-        if f1 {
-            self.show_help = !self.show_help;
+        if self.out_rate.0 != self.cfg.audio_device {
+            self.out_rate = (self.cfg.audio_device.clone(), audio::output_rate(&self.cfg.audio_device));
+            self.live_audio = None;
         }
-        if f11 {
-            self.immersive = !self.immersive;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.immersive));
+        if !matches!(self.tab, Tab::Devices | Tab::Settings) {
+            self.admin_unlocked = false;
         }
-        if esc {
-            if self.immersive {
-                self.immersive = false;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-            } else if self.maximized.is_some() {
-                self.maximized = None;
-            }
+        if !self.cfg.lock_hash.is_empty() && self.cfg.lock_open && !self.unlocked {
+            // gravação, movimento e eventos seguem rodando atrás da senha
+            self.audio_want = None;
+            crate::lock::screen(self, ctx, false);
+        } else {
+            self.interface(ctx);
         }
-
-        crate::live::top_bar(self, ctx);
-        match self.tab {
-            Tab::Live => crate::live::page(self, ctx),
-            Tab::Playback => crate::pages::playback(self, ctx),
-            Tab::Devices => crate::pages::devices(self, ctx),
-            Tab::Events => crate::pages::events(self, ctx),
-            Tab::Settings => crate::pages::settings(self, ctx),
-        }
-        crate::panels::popout_windows(self, ctx);
-        crate::panels::perf_window(self, ctx);
-        crate::panels::help_window(self, ctx);
-        crate::live::toast_overlay(self, ctx);
 
         self.keep_grid_alive(ctx);
         if self.tab == Tab::Playback {
@@ -1502,10 +1737,11 @@ impl eframe::App for App {
         self.gc_streams();
         self.watch_streams();
         self.manage_recorders();
+        self.manage_storage();
         self.manage_audio(ctx);
         self.sample_perf();
 
-        if !self.recorders.is_empty() || !self.auto_rec.is_empty() {
+        if !self.recorders.is_empty() || !self.auto_rec.is_empty() || !self.prebufs.is_empty() || self.cfg.noise_alert {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
         ctx.request_repaint_after(Duration::from_secs(1)); // relógio
@@ -1565,6 +1801,9 @@ impl Drop for App {
             r.wait_or_kill(3000);
         }
         self.recorders.clear();
+        for (_, b) in self.prebufs.drain() {
+            b.finish();
+        }
         self.streams.clear();
         self.live_audio = None;
         self.player.audio = None;

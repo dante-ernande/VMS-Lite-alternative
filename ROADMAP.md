@@ -1,7 +1,18 @@
 # Roadmap — VMS Lite
 
-Planejamento do que vem depois da versão 1.2. A ordem dentro de cada fase é a prioridade sugerida.
+Planejamento do que vem depois da versão 1.3. A ordem dentro de cada fase é a prioridade sugerida.
 Legenda: 🔴 importante · 🟡 médio · 🟢 desejável · ✅ feito · ⏸ adiado
+
+---
+
+## ✅ Versão 1.3 (feito) — os itens 🔴
+
+- ✅ CI no GitHub Actions, instalador Inno Setup com ffmpeg e ícone no `.exe`
+- ✅ Senhas das câmeras cifradas (DPAPI), senha opcional do app e aviso de senha fraca
+- ✅ Vídeo e som pela mesma conexão, escolha da saída de som e alerta de barulho
+- ✅ Agenda de gravação, limite de disco, espaço por câmera e pré-gravação
+
+Ainda **não testado com câmeras reais**: som na mesma conexão, alerta de barulho e pré-gravação (validados só com fontes geradas pelo ffmpeg).
 
 ---
 
@@ -43,15 +54,15 @@ Hoje cada câmera é decodificada por um processo `ffmpeg` separado, que entrega
 
 ### 🔴 Projeto e distribuição
 - ✅ Projeto no git e publicado no GitHub
-- [ ] **CI no GitHub Actions**: `cargo build`, `cargo test`, `cargo clippy` a cada push; gerar o `.exe` como artefato
-- [ ] **Instalador** (MSI ou Inno Setup) com o ffmpeg incluso, atalho no menu Iniciar e desinstalador
-- [ ] **Ícone do app** embutido no `.exe` (na janela e na bandeja já existe)
-- [ ] Publicar no **winget** (`winget install VMSLite`)
+- ✅ **CI no GitHub Actions**: build, testes e clippy a cada push; `.exe` e instalador como artefatos
+- ✅ **Instalador** Inno Setup com o ffmpeg incluso, atalho no menu Iniciar e desinstalador
+- ✅ **Ícone do app** embutido no `.exe`
+- [ ] Publicar no **winget** — manifesto pronto em `packaging/winget`; falta a release pública
 
 ### 🔴 Segurança
-- [ ] **Senhas criptografadas** no `config.json` usando a DPAPI do Windows (hoje ficam em texto puro em `%APPDATA%\VMS Lite`)
-- [ ] Senha opcional para abrir o app / acessar Configurações e Dispositivos
-- [ ] Avisar quando a câmera usa a senha padrão ou vazia
+- ✅ **Senhas criptografadas** no `config.json` usando a DPAPI do Windows em `%APPDATA%\VMS Lite`
+- ✅ Senha opcional para abrir o app / acessar Configurações e Dispositivos
+- ✅ Avisar quando a câmera usa a senha padrão ou vazia
 
 ### 🟡 Reprodução
 - [ ] **Início mais rápido ao buscar** na linha do tempo (hoje leva ~1–2 s por causa do `-readrate` depois do seek)
@@ -65,16 +76,16 @@ Hoje cada câmera é decodificada por um processo `ffmpeg` separado, que entrega
 ## Fase 2 — Recursos que fazem diferença (médio prazo)
 
 ### 🔴 Som
-- [ ] **Uma conexão só para vídeo + áudio** da mesma câmera (hoje o som abre uma segunda conexão RTSP — algumas câmeras baratas limitam 2–3 conexões)
+- ✅ **Uma conexão só para vídeo + áudio** da mesma câmera (a gravação e a pré-gravação ainda usam conexões próprias)
 - [ ] **Falar pela câmera (áudio bidirecional / talk-back)** — ONVIF backchannel e protocolo das câmeras iCSee/XMEye
-- [ ] Escolher a saída de som (fones, caixa, HDMI)
-- [ ] Alerta por **barulho alto** (usa o medidor de nível que já existe)
+- ✅ Escolher a saída de som (fones, caixa, HDMI)
+- ✅ Alerta por **barulho alto** (usa o medidor de nível que já existe)
 
 ### 🔴 Gravação
-- [ ] **Agenda de gravação** (ex.: só à noite, só em dias úteis)
-- [ ] **Limite de disco**: apagar as gravações mais antigas automaticamente (por dias ou GB)
-- [ ] Indicador de espaço usado por câmera
-- [ ] Pré-gravação (guardar alguns segundos *antes* do movimento)
+- ✅ **Agenda de gravação** (ex.: só à noite, só em dias úteis)
+- ✅ **Limite de disco**: apagar as gravações mais antigas automaticamente (por dias ou GB)
+- ✅ Indicador de espaço usado por câmera
+- ✅ Pré-gravação (guardar alguns segundos *antes* do movimento)
 
 ### 🟡 Movimento e alertas
 - [ ] **Zonas de detecção** (desenhar áreas a ignorar, como árvores ou rua)
@@ -110,7 +121,7 @@ Restou desta fase:
 
 - [ ] `app.rs` e `live.rs` estão grandes (~1.500 linhas): separar mosaico, painel PTZ, gravação e som em módulos (o painel de desempenho, a ajuda e as janelas separadas já foram para `panels.rs`)
 - [ ] Testar a bandeja, as janelas separadas e a resolução adaptativa com câmeras RTSP reais (validados até aqui com as câmeras de demonstração)
-- [ ] A página de Configurações serializa a configuração inteira duas vezes por quadro só para detectar mudanças — trocar por comparação de campos ou flag de alteração
+- ✅ A página de Configurações compara os campos em vez de serializar a configuração
 - [ ] Mais testes: layouts, montagem de URLs RTSP, varredura de gravações, ONVIF (com respostas gravadas)
-- [ ] Rodar `cargo clippy` no CI e corrigir avisos
+- ✅ `cargo clippy` no CI, sem avisos
 - [ ] Logs de diagnóstico em arquivo (opcional) para facilitar suporte

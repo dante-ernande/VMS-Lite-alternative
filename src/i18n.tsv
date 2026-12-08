@@ -334,3 +334,51 @@ Conectada	Connected	Conectada
 Reconectada	Reconnected	Reconectada
 VMS Lite iniciado	VMS Lite started	VMS Lite iniciado
 Resolução adaptativa: com 6 telas ou mais, cada tela recebe só a resolução que cabe nela	Adaptive resolution: with 6 or more views, each one gets only the resolution that fits it	Resolución adaptativa: con 6 pantallas o más, cada una recibe solo la resolución que le cabe
+Barulho	Noise	Ruido
+Barulho alto detectado	Loud noise detected	Ruido fuerte detectado
+Câmera sem senha: qualquer pessoa na rede pode ver a imagem	Camera has no password: anyone on the network can watch it	Cámara sin contraseña: cualquiera en la red puede ver la imagen
+Senha padrão ou muito fácil: troque a senha no app da câmera	Default or very weak password: change it in the camera's app	Contraseña predeterminada o muy fácil: cámbiala en la app de la cámara
+Gravação por movimento salva	Motion recording saved	Grabación por movimiento guardada
+Gravação agendada iniciada	Scheduled recording started	Grabación programada iniciada
+Gravando pela agenda — desative no cadastro da câmera	Recording on schedule — turn it off in the camera's settings	Grabando según el horario — desactívalo en la cámara
+Limite de disco: {} gravação(ões) antiga(s) apagada(s), {} liberados	Disk limit: {} old recording(s) deleted, {} freed	Límite de disco: {} grabación(es) antigua(s) borrada(s), {} liberados
+Gravar nos horários da agenda (definida em Configurações)	Record during the schedule (set in Settings)	Grabar en el horario programado (definido en Ajustes)
+Saída de som	Audio output	Salida de audio
+Padrão do Windows	Windows default	Predeterminada de Windows
+Trazer vídeo e som pela mesma conexão (recomendado)	Get video and sound over the same connection (recommended)	Traer video y sonido por la misma conexión (recomendado)
+Avisar quando houver barulho alto nas câmeras abertas	Alert on loud noise from open cameras	Avisar si hay ruido fuerte en las cámaras abiertas
+Disparar acima de	Trigger above	Disparar por encima de
+Só nos horários da agenda	Only during the schedule	Solo en el horario programado
+Guardar antes do movimento	Keep before motion	Guardar antes del movimiento
+A pré-gravação usa uma conexão contínua a mais por câmera aberta.	Pre-recording uses one extra continuous connection per open camera.	La pregrabación usa una conexión continua más por cámara abierta.
+Agenda de gravação	Recording schedule	Horario de grabación
+Seg	Mon	Lun
+Ter	Tue	Mar
+Qua	Wed	Mié
+Qui	Thu	Jue
+Sex	Fri	Vie
+Sáb	Sat	Sáb
+Dom	Sun	Dom
+Das	From	De
+às	to	a
+Marque as câmeras no cadastro de cada dispositivo. Início igual ao fim = dia inteiro.	Enable cameras in each device's settings. Same start and end = all day.	Activa las cámaras en cada dispositivo. Inicio igual al fin = todo el día.
+Espaço em disco	Disk space	Espacio en disco
+Apagar gravações com mais de	Delete recordings older than	Borrar grabaciones de más de
+dias	days	días
+Tamanho máximo das gravações	Maximum size of recordings	Tamaño máximo de las grabaciones
+0 = sem limite. As mais antigas são apagadas de forma definitiva.	0 = no limit. The oldest ones are permanently deleted.	0 = sin límite. Las más antiguas se borran definitivamente.
+Em uso: {}	In use: {}	En uso: {}
+Segurança	Security	Seguridad
+Digite a senha do VMS Lite	Enter the VMS Lite password	Escribe la contraseña de VMS Lite
+Entrar	Unlock	Entrar
+Senha incorreta	Wrong password	Contraseña incorrecta
+Voltar ao vivo	Back to live view	Volver a en vivo
+Senha do app ativa	App password is on	Contraseña de la app activa
+Sem senha: qualquer pessoa neste PC pode mudar as câmeras	No password: anyone on this PC can change the cameras	Sin contraseña: cualquiera en este PC puede cambiar las cámaras
+nova senha (mínimo 4)	new password (min. 4)	nueva contraseña (mín. 4)
+Trocar senha	Change password	Cambiar contraseña
+Definir senha	Set password	Definir contraseña
+Senha salva	Password saved	Contraseña guardada
+Remover senha	Remove password	Quitar contraseña
+Pedir a senha também para abrir o app	Also ask for the password to open the app	Pedir la contraseña también para abrir la app
+As senhas das câmeras são gravadas cifradas pelo Windows.	Camera passwords are stored encrypted by Windows.	Las contraseñas de las cámaras se guardan cifradas por Windows.

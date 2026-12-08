@@ -86,7 +86,7 @@ pub fn top_bar(app: &mut App, ctx: &egui::Context) {
                     ui.label(RichText::new(now.format("%H:%M:%S").to_string()).font(semi(16.0)).color(p.text));
                     ui.label(RichText::new(now.format("%d/%m/%Y").to_string()).color(p.dim));
                     ui.add_space(10.0);
-                    let rec = app.recorders.len();
+                    let rec = app.recording_count();
                     if rec > 0 {
                         pill(ui, &trf("● {} gravando", &[&rec]), p.bad);
                     }
@@ -971,7 +971,7 @@ fn tile(app: &mut App, ui: &mut Ui, i: usize, rect: Rect) {
     if hovering_drop {
         painter.rect_stroke(rect.shrink(1.0), 6.0, Stroke::new(2.5, p.accent), StrokeKind::Inside);
         painter.rect_filled(rect, 6.0, p.accent.gamma_multiply(0.12));
-    } else if app.selected == i && app.tile_count() > 1 || (app.selected == i && app.maximized.is_some()) {
+    } else if app.selected == i && (app.tile_count() > 1 || app.maximized.is_some()) {
         painter.rect_stroke(rect, 6.0, Stroke::new(2.0, p.accent), StrokeKind::Inside);
     } else if resp.hovered() {
         painter.rect_stroke(rect, 6.0, Stroke::new(1.0, p.border), StrokeKind::Inside);
