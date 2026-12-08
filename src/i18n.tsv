@@ -270,7 +270,7 @@ Senha	Password	Contraseña
 Marca / modelo de endereço	Brand / address template	Marca / plantilla de dirección
 Desempenho	Performance	Rendimiento
 da CPU no total (100% = todos os núcleos)	of total CPU (100% = all cores)	de la CPU total (100% = todos los núcleos)
-Interface {}% · {} MB de memória · {} núcleos	Interface {}% · {} MB of memory · {} cores	Interfaz {}% · {} MB de memoria · {} núcleos
+Interface {}% (GPU {}%) · {} MB de memória · {} núcleos	Interface {}% (GPU {}%) · {} MB of memory · {} cores	Interfaz {}% (GPU {}%) · {} MB de memoria · {} núcleos
 ● Vídeo convertido na GPU (YUV → RGB em shader)	● Video converted on the GPU (YUV → RGB in a shader)	● Vídeo convertido en la GPU (YUV → RGB en shader)
 ● Modo de compatibilidade: conversão de cor na CPU	● Compatibility mode: color conversion on the CPU	● Modo de compatibilidad: conversión de color en la CPU
 Fluxo	Stream	Flujo
@@ -334,3 +334,105 @@ Conectada	Connected	Conectada
 Reconectada	Reconnected	Reconectada
 VMS Lite iniciado	VMS Lite started	VMS Lite iniciado
 Resolução adaptativa: com 6 telas ou mais, cada tela recebe só a resolução que cabe nela	Adaptive resolution: with 6 or more views, each one gets only the resolution that fits it	Resolución adaptativa: con 6 pantallas o más, cada una recibe solo la resolución que le cabe
+Barulho	Noise	Ruido
+Barulho alto detectado	Loud noise detected	Ruido fuerte detectado
+Câmera sem senha: qualquer pessoa na rede pode ver a imagem	Camera has no password: anyone on the network can watch it	Cámara sin contraseña: cualquiera en la red puede ver la imagen
+Senha padrão ou muito fácil: troque a senha no app da câmera	Default or very weak password: change it in the camera's app	Contraseña predeterminada o muy fácil: cámbiala en la app de la cámara
+Gravação por movimento salva	Motion recording saved	Grabación por movimiento guardada
+Gravação agendada iniciada	Scheduled recording started	Grabación programada iniciada
+Gravando pela agenda — desative no cadastro da câmera	Recording on schedule — turn it off in the camera's settings	Grabando según el horario — desactívalo en la cámara
+Limite de disco: {} gravação(ões) antiga(s) apagada(s), {} liberados	Disk limit: {} old recording(s) deleted, {} freed	Límite de disco: {} grabación(es) antigua(s) borrada(s), {} liberados
+Gravar nos horários da agenda (definida em Configurações)	Record during the schedule (set in Settings)	Grabar en el horario programado (definido en Ajustes)
+Saída de som	Audio output	Salida de audio
+Padrão do Windows	Windows default	Predeterminada de Windows
+Trazer vídeo e som pela mesma conexão (recomendado)	Get video and sound over the same connection (recommended)	Traer video y sonido por la misma conexión (recomendado)
+Avisar quando houver barulho alto nas câmeras abertas	Alert on loud noise from open cameras	Avisar si hay ruido fuerte en las cámaras abiertas
+Disparar acima de	Trigger above	Disparar por encima de
+Só nos horários da agenda	Only during the schedule	Solo en el horario programado
+Guardar antes do movimento	Keep before motion	Guardar antes del movimiento
+A pré-gravação usa uma conexão contínua a mais por câmera aberta.	Pre-recording uses one extra continuous connection per open camera.	La pregrabación usa una conexión continua más por cámara abierta.
+Agenda de gravação	Recording schedule	Horario de grabación
+Seg	Mon	Lun
+Ter	Tue	Mar
+Qua	Wed	Mié
+Qui	Thu	Jue
+Sex	Fri	Vie
+Sáb	Sat	Sáb
+Dom	Sun	Dom
+Das	From	De
+às	to	a
+Marque as câmeras no cadastro de cada dispositivo. Início igual ao fim = dia inteiro.	Enable cameras in each device's settings. Same start and end = all day.	Activa las cámaras en cada dispositivo. Inicio igual al fin = todo el día.
+Espaço em disco	Disk space	Espacio en disco
+Apagar gravações com mais de	Delete recordings older than	Borrar grabaciones de más de
+dias	days	días
+Tamanho máximo das gravações	Maximum size of recordings	Tamaño máximo de las grabaciones
+0 = sem limite. As mais antigas são apagadas de forma definitiva.	0 = no limit. The oldest ones are permanently deleted.	0 = sin límite. Las más antiguas se borran definitivamente.
+Em uso: {}	In use: {}	En uso: {}
+Segurança	Security	Seguridad
+Digite a senha do VMS Lite	Enter the VMS Lite password	Escribe la contraseña de VMS Lite
+Entrar	Unlock	Entrar
+Senha incorreta	Wrong password	Contraseña incorrecta
+Voltar ao vivo	Back to live view	Volver a en vivo
+Senha do app ativa	App password is on	Contraseña de la app activa
+Sem senha: qualquer pessoa neste PC pode mudar as câmeras	No password: anyone on this PC can change the cameras	Sin contraseña: cualquiera en este PC puede cambiar las cámaras
+nova senha (mínimo 4)	new password (min. 4)	nueva contraseña (mín. 4)
+Trocar senha	Change password	Cambiar contraseña
+Definir senha	Set password	Definir contraseña
+Senha salva	Password saved	Contraseña guardada
+Remover senha	Remove password	Quitar contraseña
+Pedir a senha também para abrir o app	Also ask for the password to open the app	Pedir la contraseña también para abrir la app
+As senhas das câmeras são gravadas cifradas pelo Windows.	Camera passwords are stored encrypted by Windows.	Las contraseñas de las cámaras se guardan cifradas por Windows.
+Trecho exportado: {}	Clip exported: {}	Fragmento exportado: {}
+Erro ao exportar: {}	Export failed: {}	Error al exportar: {}
+Não há gravação nesse trecho	There is no recording in that range	No hay grabación en ese tramo
+O som toca até a velocidade 2×	Sound plays up to 2× speed	El sonido suena hasta 2×
+Tocar o som das gravações (até 2×)	Play recording sound (up to 2×)	Reproducir el sonido de las grabaciones (hasta 2×)
+Início	Start	Inicio
+Fim	End	Fin
+Marcar o início do trecho	Mark the start of the clip	Marcar el inicio del fragmento
+Marcar o fim do trecho	Mark the end of the clip	Marcar el fin del fragmento
+Exportando…	Exporting…	Exportando…
+⬇  Exportar MP4	⬇  Export MP4	⬇  Exportar MP4
+Mostrar o dia inteiro	Show the whole day	Mostrar el día entero
+Role para aproximar · arraste para ver a prévia	Scroll to zoom · drag to preview	Rueda para acercar · arrastra para previsualizar
+a câmera não informou o endereço de vídeo	the camera did not report the video address	la cámara no informó la dirección de video
+Relógio acertado em {}	Clock set on {}	Reloj ajustado en {}
+Não foi possível acertar o relógio de {}: {}	Could not set the clock of {}: {}	No se pudo ajustar el reloj de {}: {}
+endereço de {} canal(is) preenchido	address of {} channel(s) filled in	dirección de {} canal(es) completada
+Preencher pela câmera (ONVIF)	Fill from camera (ONVIF)	Completar desde la cámara (ONVIF)
+usando o endereço da câmera	using the camera's address	usando la dirección de la cámara
+Acertar o relógio da câmera com o do PC	Set the camera clock from this PC	Ajustar el reloj de la cámara con el del PC
+Posições salvas	Saved positions	Posiciones guardadas
+Nenhuma posição salva	No saved positions	No hay posiciones guardadas
+Clique em ⟳ para ler da câmera	Click ⟳ to read from the camera	Haz clic en ⟳ para leer de la cámara
+Ler as posições da câmera	Read positions from the camera	Leer posiciones de la cámara
+Zonas ignoradas	Ignored areas	Zonas ignoradas
+Arraste para marcar o que ignorar (árvores, rua). Botão direito apaga.	Drag to mark what to ignore (trees, street). Right button erases.	Arrastra para marcar lo que ignorar (árboles, calle). El botón derecho borra.
+Abra a câmera no mosaico para ver a imagem	Open the camera in the grid to see the image	Abre la cámara en el mosaico para ver la imagen
+Limpar tudo	Clear all	Borrar todo
+Sensibilidade própria desta câmera	Own sensitivity for this camera	Sensibilidad propia de esta cámara
+Zonas ignoradas…	Ignored areas…	Zonas ignoradas…
+Notificação do Windows com foto (movimento e barulho)	Windows notification with photo (motion and noise)	Notificación de Windows con foto (movimiento y ruido)
+Zonas e sensibilidade por câmera: clique direito na tela do Ao vivo.	Per-camera areas and sensitivity: right-click the live view.	Zonas y sensibilidad por cámara: clic derecho en la vista en vivo.
+Avisos por Telegram e e-mail	Telegram and e-mail alerts	Avisos por Telegram y correo
+Movimento e barulho enviam a foto da cena para fora deste PC, pelo serviço escolhido. No máximo um aviso por câmera por minuto.	Motion and noise send a picture of the scene outside this PC, through the chosen service. At most one alert per camera per minute.	El movimiento y el ruido envían la foto de la escena fuera de este PC, por el servicio elegido. Como máximo un aviso por cámara por minuto.
+Token do bot	Bot token	Token del bot
+ID da conversa	Chat ID	ID del chat
+E-mail	E-mail	Correo
+E-mail: {}	E-mail: {}	Correo: {}
+Servidor SMTP	SMTP server	Servidor SMTP
+Porta	Port	Puerto
+Usuário (e-mail)	User (e-mail)	Usuario (correo)
+Enviar para	Send to	Enviar a
+Enviar aviso de teste	Send test alert	Enviar aviso de prueba
+Aviso de teste	Test alert	Aviso de prueba
+Aviso de teste enviado	Test alert sent	Aviso de prueba enviado
+Falha ao enviar aviso: {}	Failed to send alert: {}	Error al enviar el aviso: {}
+token inválido	invalid token	token no válido
+falta o ID da conversa	missing chat ID	falta el ID del chat
+preencha servidor, usuário e destinatário	fill in server, user and recipient	complete servidor, usuario y destinatario
+curl não encontrado ({})	curl not found ({})	curl no encontrado ({})
+Diagnóstico	Diagnostics	Diagnóstico
+Gravar log de diagnóstico (para suporte)	Write a diagnostic log (for support)	Guardar un registro de diagnóstico (para soporte)
+Senhas são removidas. O arquivo pode conter nomes e endereços das câmeras.	Passwords are removed. The file may contain camera names and addresses.	Las contraseñas se eliminan. El archivo puede contener nombres y direcciones de las cámaras.
+Abrir a pasta do log	Open the log folder	Abrir la carpeta del registro

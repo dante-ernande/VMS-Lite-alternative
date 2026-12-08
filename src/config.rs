@@ -38,9 +38,15 @@ pub struct ChanCfg {
     pub mirror: bool,
     /// 0 = automática, 1 = sempre principal, 2 = sempre leve.
     pub quality: u8,
+    /// Gravar este canal nos horários da agenda.
+    pub scheduled: bool,
+    /// Sensibilidade própria de movimento (0 = usar a geral).
+    pub sensitivity: f32,
+    /// Zonas ignoradas pela detecção (ver `motion::Mask`).
+    pub ignore: crate::motion::Mask,
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
 pub struct Device {
     pub id: u32,
@@ -50,10 +56,15 @@ pub struct Device {
     pub rtsp_port: u16,
     pub onvif_port: u16,
     pub user: String,
+    /// Cifrada no arquivo com a DPAPI do Windows.
+    #[serde(with = "crate::security::secret")]
     pub password: String,
     pub channels: u8,
     pub path_template: String,
     pub group: String,
+    /// Endereços informados pela câmera (ONVIF), por canal: [principal,
+    /// secundário]. Vazio = usar `path_template`.
+    pub paths: Vec<[String; 2]>,
     /// Ajustes por canal (índice 0 = canal 1).
     pub chans: Vec<ChanCfg>,
 }
@@ -72,6 +83,7 @@ impl Default for Device {
             channels: 1,
             path_template: RTSP_PRESETS[0].1.into(),
             group: crate::i18n::tr("Casa").into(),
+            paths: Vec::new(),
             chans: Vec::new(),
         }
     }
@@ -93,8 +105,12 @@ impl Device {
     pub fn rtsp_url(&self, ch: u8, main: bool) -> String {
         let stream = if main { "0" } else { "1" };
         let stream1 = if main { "1" } else { "2" };
-        let path = self
-            .path_template
+        let template = self
+            .paths
+            .get(ch.saturating_sub(1) as usize)
+            .map(|p| p[usize::from(!main)].as_str())
+            .unwrap_or(&self.path_template);
+        let path = template
             .replace("{user}", &self.user)
             .replace("{pass}", &self.password)
             .replace("{ch}", &ch.to_string())
@@ -102,7 +118,7 @@ impl Device {
             .replace("{stream}", stream)
             .replace("{stream1}", stream1);
         let path = if path.starts_with('/') { path } else { format!("/{path}") };
-        if self.path_template.contains("{user}") || self.user.is_empty() {
+        if template.contains("{user}") || self.user.is_empty() {
             format!("rtsp://{}:{}{}", self.host, self.rtsp_port, path)
         } else {
             format!(
@@ -151,7 +167,7 @@ pub const MAX_HEIGHTS: &[(u32, &str)] = &[
 ];
 
 /// Uma visualização salva (layout + câmeras em cada posição).
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
 pub struct View {
     pub name: String,
@@ -165,7 +181,7 @@ impl Default for View {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
 pub struct Config {
     pub devices: Vec<Device>,
@@ -211,6 +227,33 @@ pub struct Config {
     pub show_tree: bool,
     pub views: Vec<View>,
     pub active_view: usize,
+    /// Senha do app (hash; vazio = sem senha). Protege Dispositivos e Configurações.
+    pub lock_hash: String,
+    /// Pedir a senha também para abrir o app.
+    pub lock_open: bool,
+    /// Trazer vídeo e som pela mesma conexão.
+    pub shared_audio: bool,
+    /// Nome da saída de som (vazio = padrão do Windows).
+    pub audio_device: String,
+    /// Avisar quando o som de uma câmera aberta passar do limite.
+    pub noise_alert: bool,
+    /// Limite do aviso de barulho (pico 0..=1).
+    pub noise_threshold: f32,
+    pub schedule: crate::storage::Schedule,
+    /// Gravar por movimento só nos horários da agenda.
+    pub motion_in_schedule: bool,
+    /// Segundos guardados antes do movimento (0 = desligado).
+    pub prerecord_secs: u32,
+    /// Apagar gravações com mais de N dias (0 = nunca).
+    pub max_days: u32,
+    /// Tamanho máximo das gravações em GB (0 = sem limite).
+    pub max_gb: u32,
+    /// Notificação do Windows em movimento e barulho.
+    pub notify: bool,
+    /// Avisos por Telegram e e-mail.
+    pub alerts: crate::alerts::AlertCfg,
+    /// Gravar o log de diagnóstico.
+    pub diag_log: bool,
 }
 
 fn home() -> PathBuf {
@@ -269,6 +312,20 @@ impl Default for Config {
             show_tree: true,
             views: Vec::new(),
             active_view: 0,
+            lock_hash: String::new(),
+            lock_open: false,
+            shared_audio: true,
+            audio_device: String::new(),
+            noise_alert: false,
+            noise_threshold: 0.5,
+            schedule: Default::default(),
+            motion_in_schedule: false,
+            prerecord_secs: 0,
+            max_days: 0,
+            max_gb: 0,
+            notify: false,
+            alerts: Default::default(),
+            diag_log: false,
         }
     }
 }
@@ -352,5 +409,22 @@ impl Config {
 
     pub fn cam_dir(&self, c: ChannelRef) -> PathBuf {
         self.record_dir.join(format!("cam{}_{}", c.device, c.ch))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monta_enderecos_rtsp() {
+        let mut d = Device { host: "h".into(), password: "p@ss".into(), ..Default::default() };
+        assert_eq!(d.rtsp_url(2, false), "rtsp://h:554/user=admin&password=p@ss&channel=2&stream=1.sdp?real_stream");
+        d.path_template = RTSP_PRESETS[1].1.into();
+        assert_eq!(d.rtsp_url(1, true), "rtsp://admin:p%40ss@h:554/Streaming/Channels/101");
+        // o endereço vindo da câmera vale para o canal que ele cobre
+        d.paths = vec![["/a".into(), "/b".into()]];
+        assert_eq!(d.rtsp_url(1, false), "rtsp://admin:p%40ss@h:554/b");
+        assert!(d.rtsp_url(2, true).ends_with("/Streaming/Channels/201"));
     }
 }

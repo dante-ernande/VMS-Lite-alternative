@@ -8,3 +8,5 @@
 *.tmp
 /shots/now.png
 /src_backup_v1.0/
+/packaging/ffmpeg/
+/packaging/output/

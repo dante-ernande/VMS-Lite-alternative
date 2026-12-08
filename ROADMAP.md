@@ -1,7 +1,39 @@
 # Roadmap — VMS Lite
 
-Planejamento do que vem depois da versão 1.2. A ordem dentro de cada fase é a prioridade sugerida.
+Planejamento do que vem depois da versão 1.5. A ordem dentro de cada fase é a prioridade sugerida.
 Legenda: 🔴 importante · 🟡 médio · 🟢 desejável · ✅ feito · ⏸ adiado
+
+---
+
+## ✅ Versão 1.5 (feito)
+
+- ✅ Avisos por Telegram e e-mail com foto
+- ✅ Uso de GPU por processo no painel de desempenho
+- ✅ Log de diagnóstico opcional
+- ✅ `app.rs` e `live.rs` divididos em módulos
+
+Os avisos **não foram testados com o Telegram nem com um servidor de e-mail reais** (o Telegram só contra um servidor local).
+
+---
+
+## ✅ Versão 1.4 (feito)
+
+- ✅ Reprodução: exportar trecho, zoom e prévia na linha do tempo, som em 0,5× e 2×
+- ✅ ONVIF: endereço de vídeo automático, posições salvas e relógio
+- ✅ Movimento: zonas ignoradas, sensibilidade por câmera e notificação do Windows
+
+O ONVIF e a notificação ainda **não foram testados com câmera real**.
+
+---
+
+## ✅ Versão 1.3 (feito) — os itens 🔴
+
+- ✅ CI no GitHub Actions, instalador Inno Setup com ffmpeg e ícone no `.exe`
+- ✅ Senhas das câmeras cifradas (DPAPI), senha opcional do app e aviso de senha fraca
+- ✅ Vídeo e som pela mesma conexão, escolha da saída de som e alerta de barulho
+- ✅ Agenda de gravação, limite de disco, espaço por câmera e pré-gravação
+
+Ainda **não testado com câmeras reais**: som na mesma conexão, alerta de barulho e pré-gravação (validados só com fontes geradas pelo ffmpeg).
 
 ---
 
@@ -43,49 +75,50 @@ Hoje cada câmera é decodificada por um processo `ffmpeg` separado, que entrega
 
 ### 🔴 Projeto e distribuição
 - ✅ Projeto no git e publicado no GitHub
-- [ ] **CI no GitHub Actions**: `cargo build`, `cargo test`, `cargo clippy` a cada push; gerar o `.exe` como artefato
-- [ ] **Instalador** (MSI ou Inno Setup) com o ffmpeg incluso, atalho no menu Iniciar e desinstalador
-- [ ] **Ícone do app** embutido no `.exe` (na janela e na bandeja já existe)
-- [ ] Publicar no **winget** (`winget install VMSLite`)
+- ✅ **CI no GitHub Actions**: build, testes e clippy a cada push; `.exe` e instalador como artefatos
+- ✅ **Instalador** Inno Setup com o ffmpeg incluso, atalho no menu Iniciar e desinstalador
+- ✅ **Ícone do app** embutido no `.exe`
+- [ ] Publicar no **winget** — manifesto pronto em `packaging/winget`; falta a release pública
 
 ### 🔴 Segurança
-- [ ] **Senhas criptografadas** no `config.json` usando a DPAPI do Windows (hoje ficam em texto puro em `%APPDATA%\VMS Lite`)
-- [ ] Senha opcional para abrir o app / acessar Configurações e Dispositivos
-- [ ] Avisar quando a câmera usa a senha padrão ou vazia
+- ✅ **Senhas criptografadas** no `config.json` usando a DPAPI do Windows em `%APPDATA%\VMS Lite`
+- ✅ Senha opcional para abrir o app / acessar Configurações e Dispositivos
+- ✅ Avisar quando a câmera usa a senha padrão ou vazia
 
 ### 🟡 Reprodução
-- [ ] **Início mais rápido ao buscar** na linha do tempo (hoje leva ~1–2 s por causa do `-readrate` depois do seek)
-- [ ] Arrastar a cabeça de reprodução (scrub) com prévia
-- [ ] Zoom na linha do tempo (dia → hora → minutos)
-- [ ] **Exportar trecho** (de/até) para `.mp4` com um clique
-- [ ] Velocidades com som (atempo) em 0,5× e 2×
+- [ ] **Início mais rápido ao buscar** na linha do tempo — medido em arquivo local: ~300 ms, quase tudo para iniciar o ffmpeg; falta reproduzir os 1–2 s com gravações reais
+- ✅ Arrastar a cabeça de reprodução (scrub) com prévia
+- ✅ Zoom na linha do tempo (dia → hora → minutos)
+- ✅ **Exportar trecho** (de/até) para `.mp4` com um clique
+- ✅ Velocidades com som (atempo) em 0,5× e 2×
 
 ---
 
 ## Fase 2 — Recursos que fazem diferença (médio prazo)
 
 ### 🔴 Som
-- [ ] **Uma conexão só para vídeo + áudio** da mesma câmera (hoje o som abre uma segunda conexão RTSP — algumas câmeras baratas limitam 2–3 conexões)
+- ✅ **Uma conexão só para vídeo + áudio** da mesma câmera (a gravação e a pré-gravação ainda usam conexões próprias)
 - [ ] **Falar pela câmera (áudio bidirecional / talk-back)** — ONVIF backchannel e protocolo das câmeras iCSee/XMEye
-- [ ] Escolher a saída de som (fones, caixa, HDMI)
-- [ ] Alerta por **barulho alto** (usa o medidor de nível que já existe)
+- ✅ Escolher a saída de som (fones, caixa, HDMI)
+- ✅ Alerta por **barulho alto** (usa o medidor de nível que já existe)
 
 ### 🔴 Gravação
-- [ ] **Agenda de gravação** (ex.: só à noite, só em dias úteis)
-- [ ] **Limite de disco**: apagar as gravações mais antigas automaticamente (por dias ou GB)
-- [ ] Indicador de espaço usado por câmera
-- [ ] Pré-gravação (guardar alguns segundos *antes* do movimento)
+- ✅ **Agenda de gravação** (ex.: só à noite, só em dias úteis)
+- ✅ **Limite de disco**: apagar as gravações mais antigas automaticamente (por dias ou GB)
+- ✅ Indicador de espaço usado por câmera
+- ✅ Pré-gravação (guardar alguns segundos *antes* do movimento)
 
 ### 🟡 Movimento e alertas
-- [ ] **Zonas de detecção** (desenhar áreas a ignorar, como árvores ou rua)
-- [ ] Sensibilidade por câmera
-- [ ] **Notificações do Windows** e opcionalmente Telegram/e-mail com foto
+- ✅ **Zonas de detecção** (desenhar áreas a ignorar, como árvores ou rua)
+- ✅ Sensibilidade por câmera
+- ✅ **Notificações do Windows** com foto
+- ✅ Avisos por Telegram/e-mail com foto
 - [ ] Detecção de **pessoas e veículos** com um modelo ONNX leve (opcional, local, sem nuvem)
 
 ### 🟡 ONVIF
-- [ ] Preencher o endereço RTSP automaticamente (`GetStreamUri`) — acaba com a escolha manual de "marca / modelo"
-- [ ] Listar as posições (presets) salvas na câmera, com nome
-- [ ] Sincronizar a hora da câmera com o PC
+- ✅ Preencher o endereço RTSP automaticamente (`GetStreamUri`) — acaba com a escolha manual de "marca / modelo"
+- ✅ Listar as posições (presets) salvas na câmera, com nome
+- ✅ Sincronizar a hora da câmera com o PC
 
 ---
 
@@ -93,7 +126,7 @@ Hoje cada câmera é decodificada por um processo `ffmpeg` separado, que entrega
 
 Restou desta fase:
 - ⏸ Decodificação direto na GPU (D3D11VA) sem cópia — ver "Por que o D3D11VA ficou para depois"
-- [ ] Uso da **GPU** por câmera no painel de desempenho (hoje mostra CPU e memória)
+- ✅ Uso da **GPU** por câmera no painel de desempenho
 - [ ] Mais idiomas (a tabela `src/i18n.tsv` aceita novas colunas com pouca mudança no código)
 
 ---
@@ -108,9 +141,9 @@ Restou desta fase:
 
 ## Dívida técnica
 
-- [ ] `app.rs` e `live.rs` estão grandes (~1.500 linhas): separar mosaico, painel PTZ, gravação e som em módulos (o painel de desempenho, a ajuda e as janelas separadas já foram para `panels.rs`)
+- ✅ `app.rs` e `live.rs` divididos: gravação, som, reprodução, árvore e painel direito em módulos próprios
 - [ ] Testar a bandeja, as janelas separadas e a resolução adaptativa com câmeras RTSP reais (validados até aqui com as câmeras de demonstração)
-- [ ] A página de Configurações serializa a configuração inteira duas vezes por quadro só para detectar mudanças — trocar por comparação de campos ou flag de alteração
+- ✅ A página de Configurações compara os campos em vez de serializar a configuração
 - [ ] Mais testes: layouts, montagem de URLs RTSP, varredura de gravações, ONVIF (com respostas gravadas)
-- [ ] Rodar `cargo clippy` no CI e corrigir avisos
-- [ ] Logs de diagnóstico em arquivo (opcional) para facilitar suporte
+- ✅ `cargo clippy` no CI, sem avisos
+- ✅ Logs de diagnóstico em arquivo (opcional) para facilitar suporte

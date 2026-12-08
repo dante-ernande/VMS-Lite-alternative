@@ -1,11 +1,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! VMS Lite — monitor de câmeras IP leve e rápido.
 
+mod alerts;
 mod app;
+mod diag;
 mod audio;
 mod gpu;
+mod gpustat;
 mod i18n;
+mod lock;
+mod motion;
+mod security;
+mod storage;
+mod icon;
 mod config;
+mod export;
 mod onvif;
 mod pages;
 mod panels;
@@ -18,6 +27,7 @@ mod video;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
+    diag::install_panic_hook();
     let mut args = std::env::args().skip(1);
     let mut screenshot: Option<PathBuf> = None;
     let mut minimized = false;

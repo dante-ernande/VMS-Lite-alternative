@@ -19,6 +19,9 @@ fn cpu_color(app: &App, pct: f32) -> Color32 {
     }
 }
 
+/// Câmera, fluxo, resolução, qps, CPU, memória, GPU, ao vivo.
+type Row = (String, String, String, f32, f32, f32, f32, bool);
+
 /// Janela "Desempenho": CPU e memória do app e de cada processo ffmpeg.
 pub fn perf_window(app: &mut App, ctx: &egui::Context) {
     if !app.show_perf {
@@ -40,8 +43,8 @@ pub fn perf_window(app: &mut App, ctx: &egui::Context) {
                     ui.label(RichText::new(tr("da CPU no total (100% = todos os núcleos)")).color(p.dim).size(12.5));
                     ui.label(
                         RichText::new(trf(
-                            "Interface {}% · {} MB de memória · {} núcleos",
-                            &[&format!("{:.1}", app.perf.app.pct), &format!("{:.0}", app.perf.app_mem), &(crate::perf::cores() as u32)],
+                            "Interface {}% (GPU {}%) · {} MB de memória · {} núcleos",
+                            &[&format!("{:.1}", app.perf.app.pct), &format!("{:.0}", app.perf.app_gpu), &format!("{:.0}", app.perf.app_mem), &(crate::perf::cores() as u32)],
                         ))
                         .color(p.dim)
                         .size(12.5),
@@ -56,7 +59,7 @@ pub fn perf_window(app: &mut App, ctx: &egui::Context) {
             ui.label(RichText::new(gpu.0).color(gpu.1).size(12.5));
             ui.add_space(8.0);
 
-            let mut rows: Vec<(String, String, String, f32, f32, f32, bool)> = app
+            let mut rows: Vec<Row> = app
                 .streams
                 .values()
                 .map(|s| {
@@ -75,23 +78,25 @@ pub fn perf_window(app: &mut App, ctx: &egui::Context) {
                         fps,
                         s.cpu.pct,
                         s.mem_mb,
+                        s.gpu,
                         live,
                     )
                 })
                 .collect();
             rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-            egui::Grid::new("perf_grid").striped(true).num_columns(6).spacing([14.0, 6.0]).show(ui, |ui| {
-                for h in [tr("Câmera"), tr("Fluxo"), tr("Resolução"), tr("qps"), tr("CPU"), tr("Memória")] {
+            egui::Grid::new("perf_grid").striped(true).num_columns(7).spacing([14.0, 6.0]).show(ui, |ui| {
+                for h in [tr("Câmera"), tr("Fluxo"), tr("Resolução"), tr("qps"), tr("CPU"), tr("Memória"), "GPU"] {
                     ui.label(RichText::new(h).color(p.dim).size(12.0).strong());
                 }
                 ui.end_row();
-                for (name, kind, res, fps, cpu, mem, live) in &rows {
+                for (name, kind, res, fps, cpu, mem, gpu, live) in &rows {
                     ui.label(RichText::new(name).color(if *live { p.text } else { p.dim }));
                     ui.label(RichText::new(kind).color(p.dim));
                     ui.label(RichText::new(res).monospace().size(12.5));
                     ui.label(format!("{fps:.0}"));
                     ui.label(RichText::new(format!("{cpu:.1}%")).color(cpu_color(app, *cpu * 4.0)));
                     ui.label(RichText::new(if *mem > 0.0 { format!("{mem:.0} MB") } else { "—".into() }).color(p.dim));
+                    ui.label(format!("{gpu:.0}%"));
                     ui.end_row();
                 }
                 if let Some(a) = &app.live_audio {
