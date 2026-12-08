@@ -250,6 +250,10 @@ pub struct Config {
     pub max_gb: u32,
     /// Notificação do Windows em movimento e barulho.
     pub notify: bool,
+    /// Avisos por Telegram e e-mail.
+    pub alerts: crate::alerts::AlertCfg,
+    /// Gravar o log de diagnóstico.
+    pub diag_log: bool,
 }
 
 fn home() -> PathBuf {
@@ -320,6 +324,8 @@ impl Default for Config {
             max_days: 0,
             max_gb: 0,
             notify: false,
+            alerts: Default::default(),
+            diag_log: false,
         }
     }
 }

@@ -129,6 +129,7 @@ pub fn notify(app: &App, c: ChannelRef, text: &str) {
     let ch = app.cfg.chan(c);
     let (title, text) = (app.cfg.channel_name(c), text.to_string());
     let file = std::env::temp_dir().join(format!("vms-lite-aviso-{}_{}.png", c.device, c.ch));
+    let (windows, alerts, tx) = (app.cfg.notify, app.cfg.alerts.clone(), app.bg_tx.clone());
     std::thread::spawn(move || {
         let photo = frame.and_then(|(buf, w, h, full, bt709)| {
             let rgb = crate::video::i420_to_rgb(&buf, w, h, full, bt709);
@@ -145,7 +146,12 @@ pub fn notify(app: &App, c: ChannelRef, text: &str) {
             let small = image::imageops::thumbnail(&img, 360, 360 * img.height() / img.width().max(1));
             small.save(&file).ok().map(|_| file)
         });
-        show(&title, &text, photo);
+        if windows {
+            show(&title, &text, photo.clone());
+        }
+        if alerts.any() {
+            let _ = tx.send(crate::app::Bg::Alert(crate::alerts::send(&alerts, &title, &text, photo.as_deref()), false));
+        }
     });
 }
 
@@ -158,7 +164,7 @@ fn show(title: &str, text: &str, photo: Option<PathBuf>) {
         t = t.icon(p, IconCrop::Square, "");
     }
     if let Err(e) = t.show() {
-        eprintln!("notificação: {e}");
+        crate::diag::log(&format!("notificação: {e}"));
     }
 }
 

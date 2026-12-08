@@ -176,6 +176,8 @@ pub enum Bg {
     Thumb(f64, Option<egui::ColorImage>),
     Streams(Result<onvif::Streams, String>),
     Export(Result<PathBuf, String>),
+    /// Resultado de um aviso externo; `true` = pedido pelo botão de teste.
+    Alert(Result<(), String>, bool),
 }
 
 pub struct App {
@@ -545,6 +547,7 @@ impl App {
                 let _ = f.write_all(line.as_bytes());
             }
         }
+        crate::diag::log(&format!("{} · {} · {}", kind.label(), ev.source, ev.text));
         self.events.push_front(ev);
         self.events.truncate(1000);
         if self.tab != Tab::Events {
@@ -937,7 +940,7 @@ impl App {
     /// No máximo uma notificação por câmera por minuto.
     fn send_notification(&mut self, c: ChannelRef, what: &str) {
         let recent = self.notified.get(&c).map(|t| t.elapsed() < Duration::from_secs(60)).unwrap_or(false);
-        if self.cfg.notify && self.saving_allowed() && !recent {
+        if (self.cfg.notify || self.cfg.alerts.any()) && self.saving_allowed() && !recent {
             self.notified.insert(c, Instant::now());
             crate::motion::notify(self, c, tr(what));
         }
@@ -1642,6 +1645,17 @@ impl App {
                     }
                 }
                 Bg::FfmpegCheck(r) => self.ffmpeg_info = Some(r),
+                Bg::Alert(r, test) => match r {
+                    Ok(()) if test => self.toast(tr("Aviso de teste enviado")),
+                    Ok(()) => {}
+                    Err(e) => {
+                        let msg = crate::i18n::trf("Falha ao enviar aviso: {}", &[&e]);
+                        self.log(EvKind::System, None, msg.clone());
+                        if test {
+                            self.toast(msg);
+                        }
+                    }
+                },
                 Bg::Streams(r) => {
                     self.testing = false;
                     self.form_test = Some(match r {
@@ -1861,6 +1875,7 @@ impl eframe::App for App {
         }
 
         crate::i18n::set(&self.cfg.lang);
+        crate::diag::set(self.cfg.diag_log && self.saving_allowed());
         self.tray_tick(ctx);
         if self.out_rate.0 != self.cfg.audio_device {
             self.out_rate = (self.cfg.audio_device.clone(), audio::output_rate(&self.cfg.audio_device));

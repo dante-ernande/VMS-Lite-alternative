@@ -414,3 +414,25 @@ Sensibilidade própria desta câmera	Own sensitivity for this camera	Sensibilida
 Zonas ignoradas…	Ignored areas…	Zonas ignoradas…
 Notificação do Windows com foto (movimento e barulho)	Windows notification with photo (motion and noise)	Notificación de Windows con foto (movimiento y ruido)
 Zonas e sensibilidade por câmera: clique direito na tela do Ao vivo.	Per-camera areas and sensitivity: right-click the live view.	Zonas y sensibilidad por cámara: clic derecho en la vista en vivo.
+Avisos por Telegram e e-mail	Telegram and e-mail alerts	Avisos por Telegram y correo
+Movimento e barulho enviam a foto da cena para fora deste PC, pelo serviço escolhido. No máximo um aviso por câmera por minuto.	Motion and noise send a picture of the scene outside this PC, through the chosen service. At most one alert per camera per minute.	El movimiento y el ruido envían la foto de la escena fuera de este PC, por el servicio elegido. Como máximo un aviso por cámara por minuto.
+Token do bot	Bot token	Token del bot
+ID da conversa	Chat ID	ID del chat
+E-mail	E-mail	Correo
+E-mail: {}	E-mail: {}	Correo: {}
+Servidor SMTP	SMTP server	Servidor SMTP
+Porta	Port	Puerto
+Usuário (e-mail)	User (e-mail)	Usuario (correo)
+Enviar para	Send to	Enviar a
+Enviar aviso de teste	Send test alert	Enviar aviso de prueba
+Aviso de teste	Test alert	Aviso de prueba
+Aviso de teste enviado	Test alert sent	Aviso de prueba enviado
+Falha ao enviar aviso: {}	Failed to send alert: {}	Error al enviar el aviso: {}
+token inválido	invalid token	token no válido
+falta o ID da conversa	missing chat ID	falta el ID del chat
+preencha servidor, usuário e destinatário	fill in server, user and recipient	complete servidor, usuario y destinatario
+curl não encontrado ({})	curl not found ({})	curl no encontrado ({})
+Diagnóstico	Diagnostics	Diagnóstico
+Gravar log de diagnóstico (para suporte)	Write a diagnostic log (for support)	Guardar un registro de diagnóstico (para soporte)
+Senhas são removidas. O arquivo pode conter nomes e endereços das câmeras.	Passwords are removed. The file may contain camera names and addresses.	Las contraseñas se eliminan. El archivo puede contener nombres y direcciones de las cámaras.
+Abrir a pasta do log	Open the log folder	Abrir la carpeta del registro

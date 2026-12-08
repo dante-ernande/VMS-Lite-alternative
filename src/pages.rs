@@ -871,6 +871,60 @@ pub fn events(app: &mut App, ctx: &egui::Context) {
 // ================================================================== configurações
 
 /// Agenda, limite de disco e espaço usado por câmera.
+fn alert_settings(app: &mut App, ui: &mut Ui) {
+    let p = app.pal;
+    section_title(ui, &p, tr("Avisos por Telegram e e-mail"));
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new(tr("Movimento e barulho enviam a foto da cena para fora deste PC, pelo serviço escolhido. No máximo um aviso por câmera por minuto."))
+            .size(12.0)
+            .color(p.dim),
+    );
+    let a = &mut app.cfg.alerts;
+    let line = |ui: &mut Ui, label: &str, v: &mut String, secret: bool| {
+        ui.horizontal(|ui| {
+            ui.label(label);
+            ui.add(egui::TextEdit::singleline(v).password(secret).desired_width(f32::INFINITY));
+        });
+    };
+    ui.checkbox(&mut a.telegram, "Telegram");
+    if a.telegram {
+        line(ui, tr("Token do bot"), &mut a.telegram_token, true);
+        line(ui, tr("ID da conversa"), &mut a.telegram_chat, false);
+    }
+    ui.checkbox(&mut a.email, tr("E-mail"));
+    if a.email {
+        line(ui, tr("Servidor SMTP"), &mut a.smtp_host, false);
+        ui.horizontal(|ui| {
+            ui.label(tr("Porta"));
+            ui.add(egui::DragValue::new(&mut a.smtp_port).range(1..=65535));
+        });
+        line(ui, tr("Usuário (e-mail)"), &mut a.smtp_user, false);
+        line(ui, tr("Senha"), &mut a.smtp_pass, true);
+        line(ui, tr("Enviar para"), &mut a.email_to, false);
+    }
+    if ui.add_enabled(a.any(), egui::Button::new(tr("Enviar aviso de teste"))).clicked() {
+        let (cfg, tx) = (a.clone(), app.bg_tx.clone());
+        std::thread::spawn(move || {
+            let r = crate::alerts::send(&cfg, "VMS Lite", tr("Aviso de teste"), None);
+            let _ = tx.send(crate::app::Bg::Alert(r, true));
+        });
+    }
+}
+
+fn diag_settings(app: &mut App, ui: &mut Ui) {
+    let p = app.pal;
+    section_title(ui, &p, tr("Diagnóstico"));
+    ui.add_space(4.0);
+    ui.checkbox(&mut app.cfg.diag_log, tr("Gravar log de diagnóstico (para suporte)"));
+    ui.label(RichText::new(tr("Senhas são removidas. O arquivo pode conter nomes e endereços das câmeras.")).size(12.0).color(p.dim));
+    if ui.button(tr("Abrir a pasta do log")).clicked() {
+        if let Some(dir) = crate::diag::path().parent() {
+            app.open_folder(dir);
+        }
+    }
+}
+
 fn storage_settings(app: &mut App, ui: &mut Ui) {
     let p = app.pal;
     section_title(ui, &p, tr("Agenda de gravação"));
@@ -1125,6 +1179,11 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                     ui.add_space(12.0);
                     card(&p).show(ui, |ui| {
                         ui.set_width(ui.available_width());
+                        alert_settings(app, ui);
+                    });
+                    ui.add_space(12.0);
+                    card(&p).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
                         section_title(ui, &p, tr("Segurança"));
                         ui.add_space(4.0);
                         crate::lock::settings(app, ui);
@@ -1174,6 +1233,11 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                         ui.add_space(6.0);
                         ui.label(RichText::new(trf("Configuração salva em {}", &[&crate::config::Config::path().display()])).size(12.0).color(p.dim));
                         ui.label(RichText::new(trf("VMS Lite {} · local, sem nuvem", &[&env!("CARGO_PKG_VERSION")])).size(12.0).color(p.dim));
+                    });
+                    ui.add_space(12.0);
+                    card(&p).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        diag_settings(app, ui);
                     });
                 });
             });

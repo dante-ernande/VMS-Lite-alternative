@@ -474,6 +474,7 @@ fn ffmpeg_loop(sh: &Arc<Shared>, spec: &Spec, ctx: &egui::Context) {
                         empty.store(true, Ordering::Relaxed);
                     }
                     if l.contains("[error]") || l.contains("[fatal]") {
+                        crate::diag::log(&format!("ffmpeg: {l}"));
                         let msg = l.rsplit("] ").next().unwrap_or(l).trim().to_string();
                         *le.lock().unwrap() = msg;
                         continue;
