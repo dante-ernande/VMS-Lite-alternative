@@ -506,10 +506,7 @@ mod tests {
                     let n = if req.contains(">p0<") { 0 } else if req.contains(">p1<") { 1 } else { 2 };
                     format!("<trt:MediaUri><tt:Uri>rtsp://10.0.0.9:8554/s{n}</tt:Uri></trt:MediaUri>")
                 };
-                let _ = write!(s, "HTTP/1.1 200 OK
-Connection: close
-
-{body}");
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}");
             }
         });
         port
