@@ -6,6 +6,7 @@ mod audio;
 mod gpu;
 mod i18n;
 mod lock;
+mod motion;
 mod security;
 mod storage;
 mod icon;

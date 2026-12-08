@@ -1058,11 +1058,13 @@ pub fn settings(app: &mut App, ctx: &egui::Context) {
                         section_title(ui, &p, tr("Detecção de movimento"));
                         ui.add_space(4.0);
                         ui.checkbox(&mut app.cfg.motion_enabled, tr("Detectar movimento nas câmeras abertas"));
+                        ui.checkbox(&mut app.cfg.notify, tr("Notificação do Windows com foto (movimento e barulho)"));
                         ui.add_enabled_ui(app.cfg.motion_enabled, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(tr("Sensibilidade"));
                                 ui.add(egui::Slider::new(&mut app.cfg.motion_sensitivity, 0.05..=1.0).show_value(false));
                             });
+                            ui.label(RichText::new(tr("Zonas e sensibilidade por câmera: clique direito na tela do Ao vivo.")).size(12.0).color(p.dim));
                             ui.checkbox(&mut app.cfg.motion_record, tr("Gravar automaticamente ao detectar movimento"));
                             ui.horizontal(|ui| {
                                 ui.label(tr("Gravar por"));

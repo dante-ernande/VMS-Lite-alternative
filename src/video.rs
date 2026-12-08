@@ -40,6 +40,8 @@ pub struct Shared {
     pub child: Mutex<Option<Child>>,
     /// Sensibilidade de movimento (f32 em bits), 0 = desligado.
     pub sens: AtomicU32,
+    /// Zonas que não contam como movimento.
+    pub ignore: Mutex<crate::motion::Mask>,
     /// Velocidade PTZ simulada (somente demonstração): pan, tilt, zoom.
     pub ptz: Mutex<[f32; 3]>,
     /// Som que vem pela mesma conexão do vídeo.
@@ -203,6 +205,7 @@ pub fn start(spec: Spec, ctx: egui::Context) -> Handle {
         stop: AtomicBool::new(false),
         child: Mutex::new(None),
         sens: AtomicU32::new(spec.sens.to_bits()),
+        ignore: Mutex::new(Default::default()),
         ptz: Mutex::new([0.0; 3]),
         tap: Arc::new(AudioTap { rate: spec.audio_rate, ..Default::default() }),
     });
@@ -588,7 +591,7 @@ impl Motion {
     }
     /// Retorna a fração da imagem que mudou (0..1).
     /// `y` = plano de luminância (w×h).
-    fn feed(&mut self, y: &[u8], w: usize, h: usize, sens: f32) -> f32 {
+    fn feed(&mut self, y: &[u8], w: usize, h: usize, sens: f32, ignore: &crate::motion::Mask) -> f32 {
         for my in 0..MH {
             for mx in 0..MW {
                 let mut acc = 0u32;
@@ -605,13 +608,17 @@ impl Motion {
         let mut level = 0.0;
         if self.prev.len() == self.cur.len() {
             let thr = (10.0 + (1.0 - sens.clamp(0.0, 1.0)) * 40.0) as i32;
+            // cada zona cobre 2×2 pontos da grade de medição
+            let used = |i: usize| ignore[i / MW / 2] & (1 << (i % MW / 2)) == 0;
+            let total = (0..MW * MH).filter(|i| used(*i)).count();
             let changed = self
                 .cur
                 .iter()
                 .zip(&self.prev)
-                .filter(|(a, b)| (**a as i32 - **b as i32).abs() > thr)
+                .enumerate()
+                .filter(|(i, (a, b))| used(*i) && (**a as i32 - **b as i32).abs() > thr)
                 .count();
-            level = changed as f32 / (MW * MH) as f32;
+            level = changed as f32 / total.max(1) as f32;
         }
         std::mem::swap(&mut self.prev, &mut self.cur);
         if self.cur.len() != MW * MH {
@@ -623,7 +630,12 @@ impl Motion {
 
 fn publish(sh: &Shared, buf: &mut Vec<u8>, motion: &mut Motion, fpsc: &mut (Instant, u32), seq: u64, w: usize, h: usize) {
     let sens = f32::from_bits(sh.sens.load(Ordering::Relaxed));
-    let level = if sens > 0.0 && seq.is_multiple_of(2) { motion.feed(buf, w, h, sens) } else { -1.0 };
+    let level = if sens > 0.0 && seq.is_multiple_of(2) {
+        let ignore = sh.ignore.lock().map(|m| *m).unwrap_or_default();
+        motion.feed(buf, w, h, sens, &ignore)
+    } else {
+        -1.0
+    };
     let mut i = sh.inner.lock().unwrap();
     std::mem::swap(&mut i.buf, buf);
     i.w = w;
@@ -1103,6 +1115,25 @@ mod tests {
                 assert!(err.contains("does not contain any stream"), "{err}");
             }
         }
+    }
+
+    #[test]
+    fn movimento_ignora_zonas() {
+        let (w, h) = (320, 180);
+        let still = vec![0u8; w * h];
+        let mut moved = still.clone();
+        // muda só o quarto esquerdo da imagem
+        for row in moved.chunks_mut(w) {
+            row[..w / 4].fill(255);
+        }
+        let level = |mask: crate::motion::Mask| {
+            let mut m = Motion::new();
+            m.feed(&still, w, h, 0.5, &mask);
+            m.feed(&moved, w, h, 0.5, &mask)
+        };
+        assert!((level([0; 9]) - 0.25).abs() < 0.01);
+        assert_eq!(level([0x000F; 9]), 0.0);
+        assert_eq!(level([u16::MAX; 9]), 0.0);
     }
 
     #[test]

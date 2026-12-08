@@ -232,7 +232,6 @@ pub struct App {
     pub last_save: Instant,
     pub ffmpeg_info: Option<Result<String, String>>,
     pub applied_theme: (bool, usize),
-    pub applied_sens: u32,
     /// Som ao vivo tocando agora.
     pub live_audio: Option<LiveAudio>,
     /// Câmera cujo som o usuário quer ouvir.
@@ -266,6 +265,9 @@ pub struct App {
     pub storage_busy: bool,
     pub disk_usage: std::collections::BTreeMap<String, u64>,
     pub noise_last: HashMap<ChannelRef, Instant>,
+    pub notified: HashMap<ChannelRef, Instant>,
+    /// Câmera com o editor de zonas aberto.
+    pub zone_edit: Option<ChannelRef>,
     /// Saídas de som (listadas ao abrir as Configurações).
     pub audio_outputs: Option<Vec<String>>,
     /// Taxa da saída de som escolhida: (nome, taxa).
@@ -450,7 +452,6 @@ impl App {
             last_save: now,
             ffmpeg_info: None,
             applied_theme: (cfg.dark, cfg.accent),
-            applied_sens: 0,
             live_audio: None,
             audio_want: None,
             audio_is_auto: false,
@@ -472,6 +473,8 @@ impl App {
             storage_busy: false,
             disk_usage: Default::default(),
             noise_last: HashMap::new(),
+            notified: HashMap::new(),
+            zone_edit: None,
             audio_outputs: None,
             out_rate: (cfg.audio_device.clone(), audio::output_rate(&cfg.audio_device)),
             cfg,
@@ -712,9 +715,18 @@ impl App {
         }
     }
 
+    /// Sensibilidade de movimento da câmera (0 = detecção desligada).
+    fn sens_for(&self, c: ChannelRef) -> f32 {
+        if !self.cfg.motion_enabled {
+            return 0.0;
+        }
+        let own = self.cfg.chan(c).sensitivity;
+        if own > 0.0 { own } else { self.cfg.motion_sensitivity.max(0.01) }
+    }
+
     fn stream_spec(&self, c: ChannelRef, main: bool, cap: u32) -> Option<(String, Spec)> {
         let d = self.cfg.device(c.device)?;
-        let sens = if self.cfg.motion_enabled { self.cfg.motion_sensitivity.max(0.01) } else { 0.0 };
+        let sens = self.sens_for(c);
         Some(match d.kind {
             DeviceKind::Demo => {
                 let (w, h) = if main { (1280, 720) } else { (480, 270) };
@@ -863,6 +875,16 @@ impl App {
     }
 
     fn watch_streams(&mut self) {
+        let settings: Vec<(String, f32, crate::motion::Mask)> =
+            self.streams.iter().map(|(k, s)| (k.clone(), self.sens_for(s.cam), self.cfg.chan(s.cam).ignore)).collect();
+        for (key, sens, ignore) in settings {
+            if let Some(s) = self.streams.get(&key) {
+                s.handle.shared.sens.store(sens.to_bits(), Ordering::Relaxed);
+                if let Ok(mut m) = s.handle.shared.ignore.lock() {
+                    *m = ignore;
+                }
+            }
+        }
         let mut evs: Vec<(EvKind, ChannelRef, String)> = Vec::new();
         let mut motions: Vec<ChannelRef> = Vec::new();
         for s in self.streams.values_mut() {
@@ -905,10 +927,20 @@ impl App {
             if fresh {
                 self.motion_last.insert(c, Instant::now());
                 self.log(EvKind::Motion, Some(c), crate::i18n::tr("Movimento detectado"));
+                self.send_notification(c, "Movimento detectado");
             }
             self.trigger_record(c);
         }
         self.watch_noise();
+    }
+
+    /// No máximo uma notificação por câmera por minuto.
+    fn send_notification(&mut self, c: ChannelRef, what: &str) {
+        let recent = self.notified.get(&c).map(|t| t.elapsed() < Duration::from_secs(60)).unwrap_or(false);
+        if self.cfg.notify && self.saving_allowed() && !recent {
+            self.notified.insert(c, Instant::now());
+            crate::motion::notify(self, c, tr(what));
+        }
     }
 
     /// Movimento ou barulho: grava por alguns segundos, se configurado.
@@ -936,6 +968,7 @@ impl App {
                 self.log(EvKind::Noise, Some(c), tr("Barulho alto detectado"));
                 let name = self.cfg.channel_name(c);
                 self.toast(format!("{name}: {}", tr("Barulho alto detectado")));
+                self.send_notification(c, "Barulho alto detectado");
             }
             self.trigger_record(c);
         }
@@ -1801,6 +1834,7 @@ impl App {
         crate::panels::popout_windows(self, ctx);
         crate::panels::perf_window(self, ctx);
         crate::panels::help_window(self, ctx);
+        crate::motion::zone_editor(self, ctx);
         crate::live::toast_overlay(self, ctx);
     }
 }
@@ -1812,13 +1846,6 @@ impl eframe::App for App {
             self.applied_theme = (self.cfg.dark, self.cfg.accent);
             self.pal = Pal::new(self.cfg.dark, self.cfg.accent);
             self.pal.apply(ctx);
-        }
-        let sens = if self.cfg.motion_enabled { self.cfg.motion_sensitivity.max(0.01) } else { 0.0 };
-        if sens.to_bits() != self.applied_sens {
-            self.applied_sens = sens.to_bits();
-            for s in self.streams.values() {
-                s.handle.shared.sens.store(sens.to_bits(), std::sync::atomic::Ordering::Relaxed);
-            }
         }
         self.drain_bg(ctx);
 

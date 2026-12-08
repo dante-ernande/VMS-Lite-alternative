@@ -1124,6 +1124,21 @@ pub fn camera_menu(app: &mut App, ui: &mut Ui, c: ChannelRef) {
     for (v, l) in [(0u8, tr("Automática")), (1, tr("Sempre alta (principal)")), (2, tr("Sempre leve (secundário)"))] {
         changed |= ui.radio_value(&mut ch.quality, v, l).changed();
     }
+    ui.add_space(4.0);
+    ui.label(RichText::new(tr("Detecção de movimento")).small().color(p.dim));
+    let mut own = ch.sensitivity > 0.0;
+    if ui.checkbox(&mut own, tr("Sensibilidade própria desta câmera")).changed() {
+        ch.sensitivity = if own { 0.6 } else { 0.0 };
+        changed = true;
+    }
+    if own {
+        changed |= ui.add(egui::Slider::new(&mut ch.sensitivity, 0.05..=1.0).show_value(false)).changed();
+    }
+    let zones = ui.button(tr("Zonas ignoradas…")).clicked();
+    if zones {
+        app.zone_edit = Some(c);
+        ui.close_menu();
+    }
     if changed {
         app.mark_dirty();
     }

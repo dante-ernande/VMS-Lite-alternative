@@ -1,7 +1,17 @@
 # Roadmap — VMS Lite
 
-Planejamento do que vem depois da versão 1.3. A ordem dentro de cada fase é a prioridade sugerida.
+Planejamento do que vem depois da versão 1.4. A ordem dentro de cada fase é a prioridade sugerida.
 Legenda: 🔴 importante · 🟡 médio · 🟢 desejável · ✅ feito · ⏸ adiado
+
+---
+
+## ✅ Versão 1.4 (feito)
+
+- ✅ Reprodução: exportar trecho, zoom e prévia na linha do tempo, som em 0,5× e 2×
+- ✅ ONVIF: endereço de vídeo automático, posições salvas e relógio
+- ✅ Movimento: zonas ignoradas, sensibilidade por câmera e notificação do Windows
+
+O ONVIF e a notificação ainda **não foram testados com câmera real**.
 
 ---
 
@@ -88,9 +98,10 @@ Hoje cada câmera é decodificada por um processo `ffmpeg` separado, que entrega
 - ✅ Pré-gravação (guardar alguns segundos *antes* do movimento)
 
 ### 🟡 Movimento e alertas
-- [ ] **Zonas de detecção** (desenhar áreas a ignorar, como árvores ou rua)
-- [ ] Sensibilidade por câmera
-- [ ] **Notificações do Windows** e opcionalmente Telegram/e-mail com foto
+- ✅ **Zonas de detecção** (desenhar áreas a ignorar, como árvores ou rua)
+- ✅ Sensibilidade por câmera
+- ✅ **Notificações do Windows** com foto
+- [ ] Avisos por Telegram/e-mail com foto
 - [ ] Detecção de **pessoas e veículos** com um modelo ONNX leve (opcional, local, sem nuvem)
 
 ### 🟡 ONVIF

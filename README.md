@@ -33,6 +33,10 @@ Monitor de câmeras IP leve e rápido, escrito em Rust com [egui](https://github
 - **Alerta de barulho alto** e escolha da saída de som
 - **Segurança**: senhas das câmeras cifradas pelo Windows, senha opcional do app e aviso de senha fraca
 
+- **Exportar trecho** para MP4, linha do tempo com zoom e prévia ao arrastar
+- **ONVIF**: preenche o endereço de vídeo, lista as posições salvas e acerta o relógio da câmera
+- **Zonas ignoradas** e sensibilidade por câmera, com notificação do Windows e foto
+
 ## Atalhos
 
 | Tecla | Ação |

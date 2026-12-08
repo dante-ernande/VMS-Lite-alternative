@@ -40,6 +40,10 @@ pub struct ChanCfg {
     pub quality: u8,
     /// Gravar este canal nos horários da agenda.
     pub scheduled: bool,
+    /// Sensibilidade própria de movimento (0 = usar a geral).
+    pub sensitivity: f32,
+    /// Zonas ignoradas pela detecção (ver `motion::Mask`).
+    pub ignore: crate::motion::Mask,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -244,6 +248,8 @@ pub struct Config {
     pub max_days: u32,
     /// Tamanho máximo das gravações em GB (0 = sem limite).
     pub max_gb: u32,
+    /// Notificação do Windows em movimento e barulho.
+    pub notify: bool,
 }
 
 fn home() -> PathBuf {
@@ -313,6 +319,7 @@ impl Default for Config {
             prerecord_secs: 0,
             max_days: 0,
             max_gb: 0,
+            notify: false,
         }
     }
 }
