@@ -529,6 +529,10 @@ pub fn devices(app: &mut App, ctx: &egui::Context) {
                                 app.form_is_new = false;
                                 app.form_test = None;
                             }
+                            if d.kind == DeviceKind::Rtsp && ui.button("🕑").on_hover_text(tr("Acertar o relógio da câmera com o do PC")).clicked() {
+                                let c = ChannelRef { device: d.id, ch: 1 };
+                                app.ptz(c, crate::onvif::PtzCmd::SyncTime);
+                            }
                             if ui.button(tr("▦  Abrir no mosaico")).clicked() {
                                 app.open_device_in_grid(d.id);
                             }
@@ -584,6 +588,7 @@ fn device_form(app: &mut App, ui: &mut Ui) {
     let mut close = false;
     let mut save = false;
     let mut test = false;
+    let mut fill = false;
     egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
         ui.label(RichText::new(if app.form_is_new { tr("Novo dispositivo") } else { tr("Editar dispositivo") }).font(semi(18.0)));
         ui.add_space(10.0);
@@ -630,10 +635,22 @@ fn device_form(app: &mut App, ui: &mut Ui) {
                 for (n, t) in RTSP_PRESETS {
                     if ui.selectable_label(d.path_template == *t, *n).clicked() {
                         d.path_template = t.to_string();
+                        d.paths.clear();
                     }
                 }
             });
-            ui.add(egui::TextEdit::singleline(&mut d.path_template).desired_width(w).font(egui::TextStyle::Monospace));
+            if ui.add(egui::TextEdit::singleline(&mut d.path_template).desired_width(w).font(egui::TextStyle::Monospace)).changed() {
+                d.paths.clear();
+            }
+            ui.horizontal(|ui| {
+                let b = egui::Button::new(tr("Preencher pela câmera (ONVIF)"));
+                if ui.add_enabled(!app.testing, b).clicked() {
+                    fill = true;
+                }
+                if !d.paths.is_empty() {
+                    ui.label(RichText::new(tr("usando o endereço da câmera")).size(11.5).color(p.ok));
+                }
+            });
             ui.label(
                 RichText::new(tr("Marcadores: {user} {pass} {ch} {stream} (0 principal, 1 secundário)"))
                     .size(11.5)
@@ -726,6 +743,10 @@ fn device_form(app: &mut App, ui: &mut Ui) {
     });
     if test {
         app.start_test(&d);
+    }
+    if fill {
+        // o resultado é aplicado ao formulário quando a câmera responder
+        app.start_onvif_fill(&d);
     }
     if save {
         d.name = d.name.trim().to_string();

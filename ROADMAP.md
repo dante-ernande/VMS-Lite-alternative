@@ -94,9 +94,9 @@ Hoje cada câmera é decodificada por um processo `ffmpeg` separado, que entrega
 - [ ] Detecção de **pessoas e veículos** com um modelo ONNX leve (opcional, local, sem nuvem)
 
 ### 🟡 ONVIF
-- [ ] Preencher o endereço RTSP automaticamente (`GetStreamUri`) — acaba com a escolha manual de "marca / modelo"
-- [ ] Listar as posições (presets) salvas na câmera, com nome
-- [ ] Sincronizar a hora da câmera com o PC
+- ✅ Preencher o endereço RTSP automaticamente (`GetStreamUri`) — acaba com a escolha manual de "marca / modelo"
+- ✅ Listar as posições (presets) salvas na câmera, com nome
+- ✅ Sincronizar a hora da câmera com o PC
 
 ---
 

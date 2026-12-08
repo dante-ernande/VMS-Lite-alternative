@@ -1329,7 +1329,7 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
             ui.add(egui::DragValue::new(&mut app.preset).range(1..=255).speed(0.1));
             if ui.button(tr("Ir")).clicked() {
                 if let Some(c) = c {
-                    app.ptz(c, PtzCmd::GotoPreset(app.preset));
+                    app.ptz(c, PtzCmd::GotoPreset(app.preset.to_string()));
                 }
             }
             if ui.button(tr("Salvar")).on_hover_text(tr("Salva a posição atual da câmera")).clicked() {
@@ -1338,6 +1338,10 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
                 }
             }
         });
+
+        if let Some(c) = c {
+            preset_list(app, ui, c);
+        }
 
         ui.add_space(14.0);
         section_title(ui, &p, tr("Últimos eventos"));
@@ -1357,6 +1361,40 @@ fn right_panel(app: &mut App, ui: &mut Ui) {
         if goto_events {
             app.tab = Tab::Events;
             app.unseen_events = 0;
+        }
+    });
+}
+
+/// Posições salvas na câmera, com nome.
+fn preset_list(app: &mut App, ui: &mut Ui, c: ChannelRef) {
+    if app.cfg.device(c.device).map(|d| d.kind != crate::config::DeviceKind::Rtsp).unwrap_or(true) {
+        return;
+    }
+    let list = app.presets.get(&c).cloned();
+    ui.horizontal(|ui| {
+        let mut go = None;
+        egui::ComboBox::from_id_salt("presets").width(150.0).selected_text(tr("Posições salvas")).show_ui(ui, |ui| {
+            match &list {
+                Some(l) if !l.is_empty() => {
+                    for (token, name) in l {
+                        if ui.selectable_label(false, name).clicked() {
+                            go = Some(token.clone());
+                        }
+                    }
+                }
+                Some(_) => {
+                    ui.label(tr("Nenhuma posição salva"));
+                }
+                None => {
+                    ui.label(tr("Clique em ⟳ para ler da câmera"));
+                }
+            }
+        });
+        if let Some(t) = go {
+            app.ptz(c, PtzCmd::GotoPreset(t));
+        }
+        if ui.button("⟳").on_hover_text(tr("Ler as posições da câmera")).clicked() {
+            app.ptz(c, PtzCmd::ListPresets);
         }
     });
 }

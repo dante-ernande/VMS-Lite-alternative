@@ -12,7 +12,7 @@ use egui::{Color32, TextureHandle, TextureOptions};
 
 use crate::audio::{self, AudioHandle, AudioSource, AudioStatus};
 use crate::config::{ChannelRef, Config, Device, DeviceKind};
-use crate::onvif::{self, Found, PtzCmd, PtzJob};
+use crate::onvif::{self, Found, PtzCmd, PtzJob, PtzMsg};
 use crate::theme::Pal;
 use crate::video::{self, Handle, Recorder, Source, Spec, Status};
 use crate::i18n::tr;
@@ -174,6 +174,7 @@ pub enum Bg {
     FfmpegCheck(Result<String, String>),
     Storage(crate::storage::Report),
     Thumb(f64, Option<egui::ColorImage>),
+    Streams(Result<onvif::Streams, String>),
     Export(Result<PathBuf, String>),
 }
 
@@ -199,7 +200,9 @@ pub struct App {
     pub unseen_events: usize,
     pub motion_last: HashMap<ChannelRef, Instant>,
     pub ptz_tx: Sender<PtzJob>,
-    pub ptz_rx: Receiver<String>,
+    pub ptz_rx: Receiver<PtzMsg>,
+    /// Posições salvas por câmera (lidas ao selecionar).
+    pub presets: HashMap<ChannelRef, Vec<(String, String)>>,
     pub ptz_dir: Option<(f32, f32, f32)>,
     pub ptz_speed: f32,
     pub preset: u32,
@@ -393,6 +396,7 @@ impl App {
             motion_last: HashMap::new(),
             ptz_tx,
             ptz_rx,
+            presets: HashMap::new(),
             ptz_dir: None,
             ptz_speed: 0.5,
             preset: 1,
@@ -1605,6 +1609,21 @@ impl App {
                     }
                 }
                 Bg::FfmpegCheck(r) => self.ffmpeg_info = Some(r),
+                Bg::Streams(r) => {
+                    self.testing = false;
+                    self.form_test = Some(match r {
+                        Ok(s) => {
+                            let n = s.paths.len();
+                            if let Some(f) = self.form.as_mut() {
+                                f.rtsp_port = s.rtsp_port;
+                                f.channels = f.channels.max(n.min(64) as u8);
+                                f.paths = s.paths;
+                            }
+                            Ok(crate::i18n::trf("endereço de {} canal(is) preenchido", &[&n]))
+                        }
+                        Err(e) => Err(e),
+                    });
+                }
                 Bg::Thumb(secs, img) => {
                     self.player.thumb_busy = false;
                     if let Some(img) = img {
@@ -1636,8 +1655,15 @@ impl App {
             }
         }
         while let Ok(m) = self.ptz_rx.try_recv() {
-            self.log(EvKind::Ptz, None, m.clone());
-            self.toast(m);
+            match m {
+                PtzMsg::Text(m) => {
+                    self.log(EvKind::Ptz, None, m.clone());
+                    self.toast(m);
+                }
+                PtzMsg::Presets(device, ch, list) => {
+                    self.presets.insert(ChannelRef { device, ch }, list);
+                }
+            }
         }
     }
 
@@ -1649,6 +1675,16 @@ impl App {
         let url = d.rtsp_url(1, false);
         std::thread::spawn(move || {
             let _ = tx.send(Bg::Test(video::test_rtsp(&ff, &url)));
+        });
+    }
+
+    /// Preenche os endereços de vídeo perguntando à câmera.
+    pub fn start_onvif_fill(&mut self, d: &Device) {
+        self.testing = true;
+        self.form_test = None;
+        let (tx, d) = (self.bg_tx.clone(), d.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Bg::Streams(onvif::stream_uris(&d)));
         });
     }
 

@@ -58,6 +58,9 @@ pub struct Device {
     pub channels: u8,
     pub path_template: String,
     pub group: String,
+    /// Endereços informados pela câmera (ONVIF), por canal: [principal,
+    /// secundário]. Vazio = usar `path_template`.
+    pub paths: Vec<[String; 2]>,
     /// Ajustes por canal (índice 0 = canal 1).
     pub chans: Vec<ChanCfg>,
 }
@@ -76,6 +79,7 @@ impl Default for Device {
             channels: 1,
             path_template: RTSP_PRESETS[0].1.into(),
             group: crate::i18n::tr("Casa").into(),
+            paths: Vec::new(),
             chans: Vec::new(),
         }
     }
@@ -97,8 +101,12 @@ impl Device {
     pub fn rtsp_url(&self, ch: u8, main: bool) -> String {
         let stream = if main { "0" } else { "1" };
         let stream1 = if main { "1" } else { "2" };
-        let path = self
-            .path_template
+        let template = self
+            .paths
+            .get(ch.saturating_sub(1) as usize)
+            .map(|p| p[usize::from(!main)].as_str())
+            .unwrap_or(&self.path_template);
+        let path = template
             .replace("{user}", &self.user)
             .replace("{pass}", &self.password)
             .replace("{ch}", &ch.to_string())
@@ -106,7 +114,7 @@ impl Device {
             .replace("{stream}", stream)
             .replace("{stream1}", stream1);
         let path = if path.starts_with('/') { path } else { format!("/{path}") };
-        if self.path_template.contains("{user}") || self.user.is_empty() {
+        if template.contains("{user}") || self.user.is_empty() {
             format!("rtsp://{}:{}{}", self.host, self.rtsp_port, path)
         } else {
             format!(
@@ -388,5 +396,22 @@ impl Config {
 
     pub fn cam_dir(&self, c: ChannelRef) -> PathBuf {
         self.record_dir.join(format!("cam{}_{}", c.device, c.ch))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monta_enderecos_rtsp() {
+        let mut d = Device { host: "h".into(), password: "p@ss".into(), ..Default::default() };
+        assert_eq!(d.rtsp_url(2, false), "rtsp://h:554/user=admin&password=p@ss&channel=2&stream=1.sdp?real_stream");
+        d.path_template = RTSP_PRESETS[1].1.into();
+        assert_eq!(d.rtsp_url(1, true), "rtsp://admin:p%40ss@h:554/Streaming/Channels/101");
+        // o endereço vindo da câmera vale para o canal que ele cobre
+        d.paths = vec![["/a".into(), "/b".into()]];
+        assert_eq!(d.rtsp_url(1, false), "rtsp://admin:p%40ss@h:554/b");
+        assert!(d.rtsp_url(2, true).ends_with("/Streaming/Channels/201"));
     }
 }
