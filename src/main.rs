@@ -38,6 +38,11 @@ fn main() -> eframe::Result<()> {
             minimized = true;
         }
     }
+    // duas cópias gravariam e avisariam em dobro, e uma apagaria as
+    // configurações da outra
+    if screenshot.is_none() && !tray::claim_instance(!minimized) {
+        return Ok(());
+    }
     let icon = egui::IconData { rgba: theme::app_icon_rgba(64), width: 64, height: 64 };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

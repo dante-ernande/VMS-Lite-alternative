@@ -74,6 +74,14 @@ impl Tray {
                 c.request_repaint();
             }));
         }
+        {
+            let (t, c) = (in_tray.clone(), ctx.clone());
+            win::on_second_launch(move || {
+                win::restore(win::find_main_window());
+                t.store(false, Ordering::Relaxed);
+                c.request_repaint();
+            });
+        }
         Self { _icon: built, hwnd, quit, in_tray }
     }
 
@@ -103,6 +111,12 @@ impl Tray {
     pub fn is_hidden(&self) -> bool {
         self.in_tray.load(Ordering::Relaxed)
     }
+}
+
+/// `false` se o app já está aberto; com `show`, pede para a outra cópia
+/// mostrar a janela.
+pub fn claim_instance(show: bool) -> bool {
+    win::claim_instance(show)
 }
 
 /// O VMS Lite está configurado para iniciar com o Windows?
@@ -140,12 +154,49 @@ fn reg(args: &[&str]) -> Result<String, String> {
 
 #[cfg(windows)]
 mod win {
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
-    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::Foundation::{GetLastError, BOOL, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, SetEvent, WaitForSingleObject, INFINITE};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, SetForegroundWindow, SetWindowLongPtrW,
+        AllowSetForegroundWindow, EnumWindows, ASFW_ANY, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, SetForegroundWindow, SetWindowLongPtrW,
         ShowWindow, GWL_EXSTYLE, SW_HIDE, SW_RESTORE, SW_SHOWMINNOACTIVE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
+
+    /// Evento do Windows que marca a cópia aberta e serve para chamá-la.
+    static OPEN_EVENT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+    pub fn claim_instance(show: bool) -> bool {
+        let name: Vec<u16> = "Local\\VMSLite.abrir\0".encode_utf16().collect();
+        // SAFETY: nome terminado em zero; o evento fica aberto até o fim do
+        // processo.
+        unsafe {
+            let h = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
+            if h.is_null() {
+                return true;
+            }
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                if show {
+                    AllowSetForegroundWindow(ASFW_ANY);
+                    SetEvent(h);
+                }
+                return false;
+            }
+            OPEN_EVENT.store(h as isize, std::sync::atomic::Ordering::Relaxed);
+        }
+        true
+    }
+
+    pub fn on_second_launch(f: impl Fn() + Send + 'static) {
+        let h = OPEN_EVENT.load(std::sync::atomic::Ordering::Relaxed);
+        if h == 0 {
+            return;
+        }
+        // SAFETY: o evento criado em `claim_instance` nunca é fechado.
+        std::thread::spawn(move || {
+            while unsafe { WaitForSingleObject(h as HANDLE, INFINITE) } == WAIT_OBJECT_0 {
+                f();
+            }
+        });
+    }
 
     unsafe extern "system" fn each(h: HWND, out: LPARAM) -> BOOL {
         let mut pid = 0u32;
@@ -199,9 +250,22 @@ mod win {
 
 #[cfg(not(windows))]
 mod win {
+    pub fn claim_instance(_show: bool) -> bool {
+        true
+    }
+    pub fn on_second_launch(_f: impl Fn() + Send + 'static) {}
     pub fn find_main_window() -> isize {
         0
     }
     pub fn to_tray(_h: isize) {}
     pub fn restore(_h: isize) {}
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    #[test]
+    fn segunda_copia_e_recusada() {
+        assert!(super::claim_instance(false));
+        assert!(!super::claim_instance(false));
+    }
 }

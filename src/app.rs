@@ -1119,7 +1119,7 @@ impl App {
                 Bg::FfmpegCheck(r) => self.ffmpeg_info = Some(r),
                 Bg::Alert(r, test) => match r {
                     Ok(()) if test => self.toast(tr("Aviso de teste enviado")),
-                    Ok(()) => {}
+                    Ok(()) => crate::diag::log("aviso externo enviado"),
                     Err(e) => {
                         let msg = crate::i18n::trf("Falha ao enviar aviso: {}", &[&e]);
                         self.log(EvKind::System, None, msg.clone());
