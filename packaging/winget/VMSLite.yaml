@@ -12,7 +12,6 @@ Installers:
     InstallerType: inno
     Scope: user
     InstallerUrl: https://github.com/dante-ernande/VMS-Lite-alternative/releases/download/v1.5.1/VMSLite-1.5.1-setup.exe
-    # preencher com `winget hash` depois de publicar a release
-    InstallerSha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    InstallerSha256: "121BC013F78229AE237CD2FC9549374B26A4DCE05E657FD8312F0EB5DE3B6989"
 ManifestType: singleton
 ManifestVersion: 1.6.0
