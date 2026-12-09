@@ -1,10 +1,10 @@
 ; Instalador do VMS Lite (Inno Setup 6).
 ; Antes de compilar: `cargo build --release` e ffmpeg.exe + ffprobe.exe em
 ; packaging\ffmpeg\ (o CI faz isso sozinho). Depois:
-;   ISCC /DAppVersion=1.5.0 packaging\installer.iss
+;   ISCC /DAppVersion=1.5.1 packaging\installer.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.5.0"
+  #define AppVersion "1.5.1"
 #endif
 
 [Setup]

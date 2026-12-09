@@ -7,6 +7,8 @@ Legenda: 🔴 importante · 🟡 médio · 🟢 desejável · ✅ feito · ⏸ a
 
 ## ✅ Versão 1.5 (feito)
 
+- ✅ 1.5.1: uma cópia só do app, tempo do áudio corrigido e erros de gravação no log (vistos nos testes com câmeras reais)
+
 - ✅ Avisos por Telegram e e-mail com foto
 - ✅ Uso de GPU por processo no painel de desempenho
 - ✅ Log de diagnóstico opcional
