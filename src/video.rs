@@ -115,7 +115,7 @@ fn read_tap(listener: std::net::TcpListener, tap: Arc<AudioTap>, done: Arc<Atomi
 
 /// Segunda saída do ffmpeg: o áudio (se existir) para o socket local.
 fn tap_output_args(cmd: &mut Command, rate: u32, port: u16) {
-    cmd.args(["-map", "0:a:0?", "-vn", "-sn", "-dn", "-ac", "2", "-ar"])
+    cmd.args(["-map", "0:a:0?", "-vn", "-sn", "-dn", "-af", "asetpts=N/SR/TB", "-ac", "2", "-ar"])
         .arg(rate.to_string())
         .args(["-flush_packets", "1", "-f", "f32le"])
         .arg(format!("tcp://127.0.0.1:{port}"));
@@ -922,9 +922,18 @@ impl Recorder {
         .arg(pattern)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
         hidden(&mut cmd);
-        let child = cmd.spawn()?;
+        let mut child = cmd.spawn()?;
+        if let Some(se) = child.stderr.take() {
+            let cam = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            // lê sempre: um pipe cheio travaria o ffmpeg
+            std::thread::spawn(move || {
+                for line in BufReader::new(se).split(b'\n').map_while(Result::ok) {
+                    crate::diag::log(&format!("gravação {cam}: {}", String::from_utf8_lossy(&line).trim()));
+                }
+            });
+        }
         Ok(Self { child: Some(child), started: Instant::now() })
     }
 
